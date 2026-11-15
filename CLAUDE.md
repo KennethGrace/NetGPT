@@ -97,6 +97,7 @@ The chat is tuned against small local models (gemma4 e4b on CPU, 26b on a GPU or
 - **Accept the shapes models send instead of failing validation:** a string for a list, an object keyed by names (`as_names`), `[source, destination]` for a path, and link names with either end first or written `node:interface`.
 - **Write errors that say what to do next:** "Name one of leaf2's addresses: ..." gets a correct retry.
 - **Watch gemma4's narration:** it returns an empty turn after tool results when its tool-calling reply also narrated, so `Chat.ask` strips that text from history.
+  - With thinking off, that text is all that is left of why the calls were made, and a model fine-tuned on conversations that keep it sees an unfamiliar history. `Chat(keep_notes=True)` keeps it (the game's `--keep-notes`, whose rounds the scoreboard shows as `model +notes`).
 - **Don't throw away an investigation.** When every reply to a question has gone on tool calls, `Chat.ask` asks once more with no tools offered (`OUT_OF_TOOLS`), so what the model found becomes an answer.
 - **A tool that flags one device gets that device blamed.** The forwarding walk once marked only where a loop closed, and the model blamed that router's correct route. Report every device a fact implicates, and the fact that decides between them: where the destination's network is actually connected.
 - **Models guess Cisco commands.** `show interfaces` on SR Linux wastes a reply, then a variation wastes another. The driver adds working examples to a parse error.

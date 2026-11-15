@@ -222,14 +222,18 @@ class Chat:
         options: dict[str, Any],
         think: bool = False,
         max_rounds: int = 10,
+        keep_notes: bool = False,
     ) -> None:
         """
         client must already be connected; http's base URL is the Ollama server.
         max_rounds is how many replies to a question may call tools. If they all
         do, one more reply, with no tools offered, answers from what they found.
+        keep_notes leaves what a tool-calling reply says beside its calls in the
+        history; by default it is dropped (see ask).
         """
         self.model = model
         self.think = think
+        self.keep_notes = keep_notes
         self._client = client
         self._http = http
         self._options = options
@@ -296,8 +300,9 @@ class Chat:
                     return message["content"].strip()
                 # Keep the calls but drop any narration that came with them ("First I'll
                 # list the devices..."). With it left in, gemma4 under Ollama answers the
-                # tool results with an empty turn every time.
-                self.messages.append({**message, "content": ""})
+                # tool results with an empty turn every time. With thinking off, though,
+                # the note is all that is left of why the calls were made.
+                self.messages.append(message if self.keep_notes else {**message, "content": ""})
                 for call in calls:
                     self.messages.append(await self._run_tool(call, observer))
             return await self._last_word(observer)

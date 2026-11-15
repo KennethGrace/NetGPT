@@ -363,7 +363,8 @@ async def play(args: argparse.Namespace) -> None:
         httpx.AsyncClient(base_url=args.ollama, timeout=httpx.Timeout(args.timeout, connect=10.0)) as http,
     ):
         think = args.think if args.think is not None else await supports_thinking(http, args.model)
-        chat = Chat(client, http, args.model, {"num_ctx": args.context}, think=think, max_rounds=args.max_rounds)
+        chat = Chat(client, http, args.model, {"num_ctx": args.context}, think=think, max_rounds=args.max_rounds,
+                    keep_notes=args.keep_notes)
         await chat.start()
         for number, names in enumerate(breaks, 1):
             faults = gremlin.place(lab, names, args.anywhere)
@@ -371,6 +372,8 @@ async def play(args: argparse.Namespace) -> None:
             record = await play_round(chat, inventory, lab, faults, args.anywhere)
             await judge_round(http, args.judge or args.model, record)
             record.update(model=args.model, think=think, max_rounds=args.max_rounds, version=version)
+            if args.keep_notes:
+                record["notes"] = "kept"
             with SCOREBOARD.open("a") as log:
                 log.write(json.dumps(record) + "\n")
             show_round(record)
@@ -424,7 +427,9 @@ def table(lab: Lab, records: list[dict[str, Any]]) -> None:
     """One lab's rounds: found/played per fault, for each model, NetGPT version, and limit on replies."""
     groups: dict[tuple[str, str, int, bool], list[dict[str, Any]]] = {}
     for record in records:
-        key = (record["model"], record["version"], record["max_rounds"], bool(record.get("anywhere")))
+        # A chat that kept its notes in history is a different player.
+        model = record["model"] + (" +notes" if record.get("notes") == "kept" else "")
+        key = (model, record["version"], record["max_rounds"], bool(record.get("anywhere")))
         groups.setdefault(key, []).append(record)
     # Pairs the lab plays now, and any it played before.
     pairs = dict.fromkeys(["+".join(pair) for pair in lab.pairs] + [r["fault"] for r in records if "+" in r["fault"]])
@@ -469,6 +474,8 @@ def main() -> None:
         "--think", action=argparse.BooleanOptionalAction, default=None, help="Let the model reason (default: when it can)."
     )
     parser.add_argument("--max-rounds", type=int, default=10, help="Model replies allowed per question (default: %(default)s).")
+    parser.add_argument("--keep-notes", action="store_true",
+                        help="Keep what each tool-calling reply says in the history (the chat drops it by default).")
     parser.add_argument("--timeout", type=float, default=900.0, help="Seconds to wait for Ollama (default: %(default)s).")
     parser.add_argument("--inventory", type=Path, help="The lab's inventory (default: the lab's own).")
     parser.add_argument("--scoreboard", action="store_true", help="Print the scoreboard instead of playing.")

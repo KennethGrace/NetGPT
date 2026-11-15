@@ -45,10 +45,10 @@ async def chat_with(client: Client) -> AsyncIterator[Any]:
     async with client:
         http_clients: list[httpx.AsyncClient] = []
 
-        async def build(ollama: ScriptedOllama, max_rounds: int = 10) -> Chat:
+        async def build(ollama: ScriptedOllama, max_rounds: int = 10, keep_notes: bool = False) -> Chat:
             http = ollama.client()
             http_clients.append(http)
-            chat = Chat(client, http, "scripted", {"num_ctx": 8192}, max_rounds=max_rounds)
+            chat = Chat(client, http, "scripted", {"num_ctx": 8192}, max_rounds=max_rounds, keep_notes=keep_notes)
             await chat.start()
             return chat
 
@@ -116,6 +116,17 @@ async def test_narration_alongside_tool_calls_is_dropped_from_history(chat_with:
     await chat.ask("How many devices?")
     assistant = ollama.messages(1)[2]
     assert assistant["content"] == "" and assistant["tool_calls"] == narrated["tool_calls"]
+
+
+@pytest.mark.anyio
+async def test_a_chat_keeping_notes_leaves_them_beside_the_calls(chat_with: Any) -> None:
+    narrated = calls("list_devices", {}, content="First I will list the devices.\n\n")
+    ollama = ScriptedOllama(narrated, says("Four devices."))
+    chat = await chat_with(ollama, keep_notes=True)
+    await chat.ask("How many devices?")
+    assistant = ollama.messages(1)[2]
+    assert assistant["content"] == "First I will list the devices.\n\n"
+    assert assistant["tool_calls"] == narrated["tool_calls"]
 
 
 @pytest.mark.anyio
