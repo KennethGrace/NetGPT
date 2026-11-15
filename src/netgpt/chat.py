@@ -65,8 +65,9 @@ CONTEXT_FULL = (
 )
 
 # Small models sometimes answer a tool result with nothing, or with a bare control
-# token such as <|tool_response>. Chat.ask avoids the common cause; for the rest, a
-# fresh sample of the same turn is usually a real answer.
+# token such as <|tool_response>. gemma4 under Ollama does it every time a tool-calling
+# reply's note is left in the history, so the first blank drops the notes (Chat._reply);
+# for the rest, a fresh sample of the same turn is usually a real answer.
 BLANK_REPLY = re.compile(r"^\s*(<\|?[a-z_]+\|?>\s*)*$")
 BLANK_REPLY_RETRIES = 2
 
@@ -222,14 +223,15 @@ class Chat:
         options: dict[str, Any],
         think: bool = False,
         max_rounds: int = 10,
-        keep_notes: bool = False,
+        keep_notes: bool = True,
     ) -> None:
         """
         client must already be connected; http's base URL is the Ollama server.
         max_rounds is how many replies to a question may call tools. If they all
         do, one more reply, with no tools offered, answers from what they found.
         keep_notes leaves what a tool-calling reply says beside its calls in the
-        history; by default it is dropped (see ask).
+        history. A model that answers them with a blank turn has them dropped,
+        then and for the rest of the chat (see _reply); False drops them from the start.
         """
         self.model = model
         self.think = think
@@ -298,10 +300,9 @@ class Chat:
                 if not calls:
                     self.messages.append(message)
                     return message["content"].strip()
-                # Keep the calls but drop any narration that came with them ("First I'll
-                # list the devices..."). With it left in, gemma4 under Ollama answers the
-                # tool results with an empty turn every time. With thinking off, though,
-                # the note is all that is left of why the calls were made.
+                # The note beside the calls ("First I'll list the devices...") is, with
+                # thinking off, all that is left of why they were made, and a model tuned
+                # on NetGPT's conversations was taught with one in every reply.
                 self.messages.append(message if self.keep_notes else {**message, "content": ""})
                 for call in calls:
                     self.messages.append(await self._run_tool(call, observer))
@@ -326,8 +327,25 @@ class Chat:
             message = await self._stream_reply(observer, tools)
             if message.get("tool_calls") or not BLANK_REPLY.match(message["content"]):
                 return message
+            if self._drop_notes():
+                logger.warning("%s gave a blank reply with notes in the history; dropping them from now on", self.model)
+                continue
             logger.warning("Resampling a blank reply from %s: %r", self.model, message)
         raise ChatError(f"{self.model} gave a blank reply {BLANK_REPLY_RETRIES + 1} times in a row.")
+
+    def _drop_notes(self) -> bool:
+        """
+        Empty every tool-calling reply's note in the history and keep none from now on, as
+        gemma4 needs. Whether there were any to drop: without them, a blank has another cause.
+        """
+        dropped = False
+        for number, message in enumerate(self.messages):
+            if message.get("role") == "assistant" and message.get("tool_calls") and message.get("content"):
+                self.messages[number] = {**message, "content": ""}
+                dropped = True
+        if dropped:
+            self.keep_notes = False
+        return dropped
 
     async def _stream_reply(self, observer: ChatObserver, tools: bool = True) -> dict[str, Any]:
         """Stream one reply from Ollama, passing its thinking and text to the observer as they arrive."""

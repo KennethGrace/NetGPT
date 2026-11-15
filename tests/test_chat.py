@@ -45,7 +45,7 @@ async def chat_with(client: Client) -> AsyncIterator[Any]:
     async with client:
         http_clients: list[httpx.AsyncClient] = []
 
-        async def build(ollama: ScriptedOllama, max_rounds: int = 10, keep_notes: bool = False) -> Chat:
+        async def build(ollama: ScriptedOllama, max_rounds: int = 10, keep_notes: bool = True) -> Chat:
             http = ollama.client()
             http_clients.append(http)
             chat = Chat(client, http, "scripted", {"num_ctx": 8192}, max_rounds=max_rounds, keep_notes=keep_notes)
@@ -109,24 +109,43 @@ async def test_streamed_pieces_reach_the_observer_and_the_history(chat_with: Any
 
 
 @pytest.mark.anyio
-async def test_narration_alongside_tool_calls_is_dropped_from_history(chat_with: Any) -> None:
+async def test_the_note_beside_tool_calls_stays_in_history(chat_with: Any) -> None:
     narrated = calls("list_devices", {}, content="First I will list the devices.\n\n")
     ollama = ScriptedOllama(narrated, says("Four devices."))
     chat = await chat_with(ollama)
+    await chat.ask("How many devices?")
+    assistant = ollama.messages(1)[2]
+    assert assistant["content"] == "First I will list the devices.\n\n"
+    assert assistant["tool_calls"] == narrated["tool_calls"]
+
+
+@pytest.mark.anyio
+async def test_a_chat_told_to_drop_notes_keeps_only_the_calls(chat_with: Any) -> None:
+    narrated = calls("list_devices", {}, content="First I will list the devices.\n\n")
+    ollama = ScriptedOllama(narrated, says("Four devices."))
+    chat = await chat_with(ollama, keep_notes=False)
     await chat.ask("How many devices?")
     assistant = ollama.messages(1)[2]
     assert assistant["content"] == "" and assistant["tool_calls"] == narrated["tool_calls"]
 
 
 @pytest.mark.anyio
-async def test_a_chat_keeping_notes_leaves_them_beside_the_calls(chat_with: Any) -> None:
-    narrated = calls("list_devices", {}, content="First I will list the devices.\n\n")
-    ollama = ScriptedOllama(narrated, says("Four devices."))
-    chat = await chat_with(ollama, keep_notes=True)
-    await chat.ask("How many devices?")
-    assistant = ollama.messages(1)[2]
-    assert assistant["content"] == "First I will list the devices.\n\n"
-    assert assistant["tool_calls"] == narrated["tool_calls"]
+async def test_a_blank_reply_after_notes_drops_them_for_the_rest_of_the_chat(chat_with: Any) -> None:
+    # gemma4 under Ollama answers tool results with an empty turn when its note is in the history.
+    ollama = ScriptedOllama(
+        calls("list_devices", {}, content="First I will list the devices.\n\n"),
+        says(""),
+        says("Four devices."),
+        calls("list_devices", {}, content="Listing them again.\n\n"),
+        says("Still four."),
+    )
+    chat = await chat_with(ollama)
+    assert await chat.ask("How many devices?") == "Four devices."
+    assert ollama.messages(1)[2]["content"] == "First I will list the devices.\n\n"
+    assert ollama.messages(2)[2]["content"] == ""
+    assert chat.keep_notes is False
+    assert await chat.ask("And now?") == "Still four."
+    assert ollama.messages(4)[-2]["content"] == ""
 
 
 @pytest.mark.anyio
