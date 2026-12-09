@@ -19,5 +19,9 @@ while true; do
     # From /dev/urandom: awk's srand() seeds from the clock, and two hosts started in
     # the same second would pick the same rate every minute.
     rate=$(( step * (1 + $(od -An -N1 -tu1 /dev/urandom) % 9) ))
-    iperf3 -c "$server" -p "$port" -t 60 -b "${rate}M" > /dev/null 2>&1 || sleep 5
+    # A client can outlive its 60 seconds: one in the WAN lab spun at full CPU for 27
+    # days and held the loop with it. timeout ends it at 90, and kills it 10 later if
+    # it is still there, since iperf3 catches SIGTERM to talk to its server, which may
+    # be what hung. (BusyBox's timeout, in network-multitool.)
+    timeout -k 10 90 iperf3 -c "$server" -p "$port" -t 60 -b "${rate}M" > /dev/null 2>&1 || sleep 5
 done
