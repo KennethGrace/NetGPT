@@ -15,7 +15,7 @@ from netgpt.guard import GuardError
 from netgpt.inventory import Inventory, InventoryError
 from netgpt.statistics import Poller
 
-from fakes import FakePlatform
+from fakes import CabledPlatform, FakePlatform
 
 
 @pytest.fixture
@@ -64,6 +64,20 @@ async def test_an_engine_polls_only_while_a_face_holds_it_running(inventory: Inv
     assert reads >= 2
     await asyncio.sleep(0.05)
     assert counter_reads["leaf1"] == reads
+
+
+@pytest.mark.anyio
+async def test_traffic_finds_each_cable_from_lldp_and_says_what_was_lost_on_it(
+    inventory: Inventory, counter_reads: dict[str, int]
+) -> None:
+    poller = Poller(inventory, platforms={"fake": CabledPlatform}, interval=30)
+    engine = Engine(inventory, platforms={"fake": CabledPlatform}, statistics=poller)
+    await poller.poll()
+    await poller.poll()
+    found = await engine.traffic(["leaf2"])
+    [port] = found.items
+    assert port.cable == "leaf1:ethernet-1/1"
+    assert port.lost_in is not None and (port.lost_in.sender, port.lost_in.lost) == ("leaf1:ethernet-1/1", 100)
 
 
 @pytest.mark.anyio

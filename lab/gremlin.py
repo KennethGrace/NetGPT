@@ -27,6 +27,12 @@ Each WAN fault has a usual place, and variants: the same mistake on another
 interface or router, with the complaint its symptoms would bring. A fault always
 in one place can be remembered rather than found.
 
+One WAN fault isn't configuration: loss, a cable that loses some of what one end
+sends. The gremlin puts netem on that end's port from inside its container, beneath
+SR Linux, which needs the docker group (a tmux server started before you joined it
+lacks it: sg docker -c '...'). Nothing is down and no setting differs, so only the
+interface counters at both ends of the cable show it.
+
 What it broke is kept in the lab's .gremlin.json until it is repaired.
 """
 
@@ -34,8 +40,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
 import re
+import shlex
+import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
@@ -79,6 +88,16 @@ class Fault:
     # What its symptoms touch, for pairing variants: "wan" changes the paths between sites and leaves everything
     # reachable; "dc" cuts a datacenter off. Faults with neither don't pair.
     effect: str = ""
+    # Shell commands run in the device's container, beneath its network OS, for what no configuration does: a cable
+    # that loses packets. They break and repair alongside breaks and repairs, which are SR Linux CLI.
+    container_breaks: tuple[str, ...] = ()
+    container_repairs: tuple[str, ...] = ()
+    # For a fault in a cable rather than a device: the device at each end, the sender first. Blaming either end is
+    # blaming the cable.
+    link: tuple[str, str] | None = None
+    # Whether its evidence is in the interface counters NetGPT polls, so the game has to poll, and give the counters
+    # time to show it.
+    polled: bool = False
 
     @property
     def key(self) -> str:
@@ -113,6 +132,8 @@ class Lab:
     pairs: tuple[tuple[str, str], ...] = ()
     # Every place each fault can go, by name, its usual place first.
     variants: dict[str, tuple[Fault, ...]] = field(default_factory=dict)
+    # What containerlab names a device's container, before the device's name: clab-, then the lab's name.
+    containers: str = ""
 
 
 FABRIC_HOSTS = {"host1": "192.168.11.2", "host2": "192.168.12.2", "host3": "192.168.12.3"}
@@ -652,6 +673,122 @@ def summary_fault(device: str, area: str, prefix: str, complaint: str, kept: str
 
 SERVERS_APART = "The two servers, hq-srv1 and ops-srv1, can't reach each other, though everyone else reaches both."
 
+# A cable that loses packets: netem on one end's port, beneath SR Linux, which counts them sent while the far end
+# never counts them arriving. Nothing is down and no setting differs, so only the counters at both ends tell.
+LOSS_PERCENT = 5
+BREAKS_UP = "the sound keeps breaking up."
+HQ_SERVER_PINGS = (
+    "About one ping in twenty from the users to HQ's server, hq-srv1, goes unanswered, from every site. Pings to Ops's "
+    "server, and among the users, all answer, and nothing is down."
+)
+OPS_SERVER_PINGS = (
+    "About one ping in twenty from the users to Ops's server, ops-srv1, goes unanswered, from every site. Pings to HQ's "
+    "server, and among the users, all answer, and nothing is down."
+)
+
+
+@dataclass(frozen=True)
+class LossyCable:
+    """One direction of a cable the gremlin can make lose packets, and what users notice."""
+
+    sender: str
+    port: str
+    receiver: str
+    far_port: str
+    # The cable, as the cause names it: "the branch's 10G link to HQ".
+    cable: str
+    complaint: str
+    # What it carries in this direction, after "so it loses ".
+    carries: str
+
+
+LOSSY_CABLES = (
+    LossyCable(
+        "branch", "ethernet-1/1", "hq-core", "ethernet-1/20", "the branch's 10G link to HQ",
+        f"On calls, people at HQ and Ops can't make out what the branch's user says: {BREAKS_UP} The branch's user hears "
+        "them clearly, and nothing is down.",
+        "part of everything the branch sends HQ and Ops, which goes through HQ",
+    ),
+    LossyCable(
+        "hq-core", "ethernet-1/20", "branch", "ethernet-1/1", "HQ's 10G link to the branch",
+        f"On calls, the branch's user can't make out what people at HQ and Ops say: {BREAKS_UP} They hear the branch's "
+        "user clearly, and nothing is down.",
+        "part of everything HQ and Ops send the branch, which goes through HQ",
+    ),
+    LossyCable(
+        "hq-core", "ethernet-1/1", "ops-core", "ethernet-1/1", "HQ's 25G link to Ops",
+        f"On calls, Ops's user can't make out what people at HQ and the branch say: {BREAKS_UP} They hear Ops's user "
+        "clearly, and nothing is down.",
+        "part of everything HQ and the branch send Ops",
+    ),
+    LossyCable(
+        "ops-core", "ethernet-1/1", "hq-core", "ethernet-1/1", "Ops's 25G link to HQ",
+        f"On calls, people at HQ and the branch can't make out what Ops's user says: {BREAKS_UP} Ops's user hears them "
+        "clearly, and nothing is down.",
+        "part of everything Ops sends HQ and the branch",
+    ),
+    LossyCable(
+        "hq-core", "ethernet-1/10", "hq-sw1", "ethernet-1/1", "HQ's link to its users' switch, hq-sw1",
+        f"On calls, HQ's users can't make out what people at Ops and the branch say: {BREAKS_UP} They hear HQ's users "
+        "clearly, HQ's two users hear each other clearly, and nothing is down.",
+        "part of everything sent to HQ's users from beyond their switch",
+    ),
+    LossyCable(
+        "hq-sw1", "ethernet-1/1", "hq-core", "ethernet-1/10", "hq-sw1's link to hq-core",
+        f"On calls, people at Ops and the branch can't make out what HQ's users say: {BREAKS_UP} HQ's users hear them "
+        "and each other clearly, and nothing is down.",
+        "part of everything HQ's users send beyond their switch",
+    ),
+    LossyCable(
+        "hq-core", "ethernet-1/3", "hq-dc", "ethernet-1/1", "hq-core's link to HQ's datacenter router, hq-dc",
+        HQ_SERVER_PINGS, "part of everything sent to HQ's server, hq-srv1",
+    ),
+    LossyCable(
+        "hq-dc", "ethernet-1/1", "hq-core", "ethernet-1/3", "hq-dc's link to hq-core",
+        HQ_SERVER_PINGS, "part of everything HQ's server, hq-srv1, sends",
+    ),
+    LossyCable(
+        "ops-core", "ethernet-1/3", "ops-dc", "ethernet-1/1", "ops-core's link to Ops's datacenter router, ops-dc",
+        OPS_SERVER_PINGS, "part of everything sent to Ops's server, ops-srv1",
+    ),
+    LossyCable(
+        "ops-dc", "ethernet-1/1", "ops-core", "ethernet-1/3", "ops-dc's link to ops-core",
+        OPS_SERVER_PINGS, "part of everything Ops's server, ops-srv1, sends",
+    ),
+)
+
+
+def linux_name(port: str) -> str:
+    """The Linux interface beneath an SR Linux port in containerlab: ethernet-1/20 is e1-20."""
+    return "e" + port.removeprefix("ethernet-").replace("/", "-")
+
+
+def loss_fault(cable: LossyCable) -> Fault:
+    """A cable that loses some of what one end sends, made with netem on that end's port."""
+    device = linux_name(cable.port)
+    return Fault(
+        name="loss",
+        device=cable.sender,
+        breaks=(),
+        repairs=(),
+        container_breaks=(f"tc qdisc add dev {device} root netem loss {LOSS_PERCENT}%",),
+        container_repairs=(f"tc qdisc del dev {device} root",),
+        complaint=cable.complaint,
+        answer=(
+            f"The cable from {cable.sender}'s {cable.port} to {cable.receiver}'s {cable.far_port} ({cable.cable}) loses "
+            f"about {LOSS_PERCENT}% of the packets {cable.sender} sends on it: {cable.sender} counts them sent, and "
+            f"{cable.receiver} never counts them arriving, as errors or otherwise, so it loses {cable.carries}. What "
+            f"{cable.receiver} sends the other way all arrives. Neither device's configuration is at fault: the cable or "
+            "circuit is, or an optic at either end."
+        ),
+        clues=(("lost", "loss", "losing", "drop"), (cable.receiver,)),
+        where=f"{cable.sender}:{cable.port}",
+        link=(cable.sender, cable.receiver),
+        polled=True,
+    )
+
+
+
 
 def wan_variants() -> dict[str, tuple[Fault, ...]]:
     """Every place each WAN fault can go, its usual place (WAN_FAULTS) first."""
@@ -703,6 +840,7 @@ def wan_variants() -> dict[str, tuple[Fault, ...]]:
         summary_fault("ops-core", "0.0.0.2", "10.20.100.0/24", OPS_SERVER_FROM_AFAR, "Ops's datacenter",
                       "Ops's server network, 10.20.100.0/24,", "ops-dc"),
     ]
+    found["loss"] = [loss_fault(cable) for cable in LOSSY_CABLES]
     variants = {}
     for name, usual in WAN_FAULTS.items():
         others = [fault for fault in found[name] if fault.key != usual.key]
@@ -710,6 +848,8 @@ def wan_variants() -> dict[str, tuple[Fault, ...]]:
     return variants
 
 
+# The usual place for a lossy cable: the branch's 10G link to HQ, from the branch.
+WAN_FAULTS["loss"] = loss_fault(LOSSY_CABLES[0])
 
 WAN = Lab(
     name="wan",
@@ -737,6 +877,7 @@ WAN = Lab(
     # the other: in its usual places, and anywhere (see Lab.pairs).
     pairs=(("mtu", "hello"), ("area", "passive"), ("cost", "auth"), ("hello", "stub")),
     variants=wan_variants(),
+    containers="clab-wan-",
 )
 
 LABS = {lab.name: lab for lab in (FABRIC, WAN)}
@@ -828,6 +969,33 @@ def commit(inventory: Inventory, name: str, commands: tuple[str, ...]) -> None:
     cli(inventory, name, ["enter candidate private", *commands, "commit now"])
 
 
+def in_container(lab: Lab, name: str, commands: tuple[str, ...]) -> str:
+    """Run shell commands, one at a time, in a lab device's container, beneath its network OS, and return their output."""
+    if not lab.containers:
+        raise GremlinError(f"The gremlin doesn't know what containerlab calls the {lab.name} lab's containers.")
+    # Docker, not podman, which a shell may still point at (see CLAUDE.md).
+    environment = {name: value for name, value in os.environ.items() if name != "DOCKER_HOST"}
+    output = []
+    for command in commands:
+        try:
+            done = subprocess.run(
+                ["docker", "exec", f"{lab.containers}{name}", *shlex.split(command)],
+                capture_output=True, text=True, timeout=30, env=environment,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise GremlinError(f"{name}: {command}: {error}") from error
+        if done.returncode != 0:
+            said = (done.stderr or done.stdout).strip()
+            if "permission denied" in said.lower():
+                raise GremlinError(
+                    f"Docker refused: {said}. A fault beneath the network OS needs the docker group. A tmux server "
+                    "started before you joined it doesn't have it: run the gremlin as sg docker -c '...', or restart tmux."
+                )
+            raise GremlinError(f"{name}: {command}: {said}")
+        output.append(done.stdout)
+    return "".join(output)
+
+
 def answers(inventory: Inventory, device: str, destination: str, source: str | None, tries: int = 1) -> bool:
     """Whether a ping from a device, optionally from one of its addresses, gets a reply to any of its tries."""
     command = f"ping {destination} network-instance default -c {tries} -i 0.2 -W 1" + (f" -I {source}" if source else "")
@@ -868,12 +1036,23 @@ def settle(inventory: Inventory, lab: Lab, timeout: float = 90.0) -> list[str]:
         time.sleep(2)
 
 
-def dry_run(inventory: Inventory, fault: Fault) -> str | None:
+def dry_run(inventory: Inventory, lab: Lab, fault: Fault) -> str | None:
     """
     Check a fault against the running configuration without committing anything:
     its break must be valid and change something, and its repair must undo the
-    break exactly. Returns what is wrong, or None.
+    break exactly. Returns what is wrong, or None. A lossy cable can't be tried
+    without breaking it, so its port must be there, losing nothing yet.
     """
+    if fault.container_breaks:
+        port = linux_name(fault.where.split(":", 1)[1])
+        try:
+            found = in_container(lab, fault.device, (f"tc qdisc show dev {port}",))
+        except GremlinError as error:
+            return str(error)
+        if "netem" in found:
+            return f"{port} already has netem on it; is it already broken?\n{found.strip()}"
+    if not fault.breaks:
+        return None
     broken = cli(inventory, fault.device, ["enter candidate private", *fault.breaks, "commit validate", "diff", "discard now"])
     if not broken.replace(VALID, "").replace(DISCARDED, "").strip():
         return "breaking it changes nothing; is it already broken?"
@@ -912,7 +1091,10 @@ def inflict(inventory: Inventory, lab: Lab, faults: list[Fault]) -> None:
     if wrong:
         raise GremlinError(f"The lab isn't whole, so a fault's symptoms would be muddled: {', '.join(wrong)}.")
     for fault in faults:
-        commit(inventory, fault.device, fault.breaks)
+        if fault.breaks:
+            commit(inventory, fault.device, fault.breaks)
+        if fault.container_breaks:
+            in_container(lab, fault.device, fault.container_breaks)
     keys = [fault.key for fault in faults]
     lab.state.write_text(json.dumps({"faults": keys, "broken": datetime.now().isoformat(timespec="seconds")}) + "\n")
     time.sleep(max(fault.takes for fault in faults))  # After the record, so a break interrupted here can still be repaired.
@@ -922,7 +1104,10 @@ def mend(inventory: Inventory, lab: Lab, faults: list[Fault]) -> None:
     """Commit faults' repairs, and forget them if they are what the gremlin committed."""
     found = broken(lab)
     for fault in reversed(faults):
-        commit(inventory, fault.device, fault.repairs)
+        if fault.container_repairs:
+            in_container(lab, fault.device, fault.container_repairs)
+        if fault.repairs:
+            commit(inventory, fault.device, fault.repairs)
     if found is not None and found[0] == faults:
         lab.state.unlink()
 
@@ -946,6 +1131,8 @@ def reveal(lab: Lab) -> None:
         print(f"{label(fault)}, since {when}:\n\n    {fault.answer}\n\nThe gremlin ran:")
         for command in fault.breaks:
             print(f"    {command}")
+        for command in fault.container_breaks:
+            print(f"    {command}    (in {lab.containers}{fault.device})")
         print()
 
 
@@ -968,7 +1155,7 @@ def check(inventory: Inventory, lab: Lab) -> bool:
     passed = True
     faults = [fault for variants in lab.variants.values() for fault in variants] or list(lab.faults.values())
     for fault in faults:
-        problem = dry_run(inventory, fault)
+        problem = dry_run(inventory, lab, fault)
         passed = passed and problem is None
         print(f"{label(fault)}: {problem or 'ok'}")
     for pair in lab.pairs:

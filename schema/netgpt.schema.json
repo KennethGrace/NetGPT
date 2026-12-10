@@ -191,6 +191,55 @@
       "title": "BgpSession",
       "type": "object"
     },
+    "CableLoss": {
+      "description": "What one end of a cable sent over a window, beside what the other end counted\narriving. A packet lost on the cable or circuit between them, or by a failing\noptic, is counted at neither end: not as an error, and not as a discard.",
+      "properties": {
+        "sender": {
+          "description": "The sending port, as device:port.",
+          "type": "string"
+        },
+        "receiver": {
+          "description": "The port at the cable's other end, as device:port.",
+          "type": "string"
+        },
+        "minutes": {
+          "description": "How far back the figures go.",
+          "type": "number"
+        },
+        "sent": {
+          "description": "Packets the sender counted sending.",
+          "type": "integer"
+        },
+        "arrived": {
+          "description": "Packets the receiver counted arriving, those with errors included.",
+          "type": "integer"
+        },
+        "lost": {
+          "description": "sent less arrived: packets neither end counted reaching the receiver. 0 if more arrived.",
+          "type": "integer"
+        },
+        "percent": {
+          "description": "lost as a percent of sent.",
+          "type": "number"
+        },
+        "margin_percent": {
+          "description": "How far percent can be off without anything lost. The two devices refresh their counters on their own, about once a second, so up to about a second's packets at each end of the window, and at least one, are counted at one end and not yet at the other. A percent within the margin may be no loss at all; over a longer window the margin is smaller.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "sender",
+        "receiver",
+        "minutes",
+        "sent",
+        "arrived",
+        "lost",
+        "percent",
+        "margin_percent"
+      ],
+      "title": "CableLoss",
+      "type": "object"
+    },
     "Chart": {
       "description": "A few ports' rates over the last minutes, for the page to draw and keep up to date.",
       "properties": {
@@ -687,6 +736,42 @@
             "$ref": "#/$defs/QueueDrops"
           },
           "type": "array"
+        },
+        "cable": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The port at the other end of this port's cable (from LLDP), as device:port, when NetGPT polls it too."
+        },
+        "lost_in": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CableLoss"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Of the packets the port at the cable's other end sent this one, how many never arrived here."
+        },
+        "lost_out": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CableLoss"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Of the packets this port sent, how many never arrived at the port at the cable's other end."
         }
       },
       "required": [
@@ -708,7 +793,10 @@
         "in_discards",
         "out_discards",
         "flaps",
-        "queue_drops"
+        "queue_drops",
+        "cable",
+        "lost_in",
+        "lost_out"
       ],
       "title": "InterfaceTraffic",
       "type": "object"

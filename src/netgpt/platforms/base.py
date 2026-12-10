@@ -55,6 +55,9 @@ class Platform(ABC):
     # The port counter (out_errors or out_discards) the platform also counts its output queues' drops in, if any, so
     # traffic counts each drop once: as the queue's.
     queue_drops_counted_in: ClassVar[str | None] = None
+    # Whether in_packets counts the packets that arrived with errors too. If not, they are added back to tell what
+    # arrived over a cable from what never did.
+    in_packets_count_errors: ClassVar[bool] = False
 
     def __init__(self, device: Device, credentials: Credentials) -> None:
         if device.tls_ca is not None and not device.tls_ca.is_file():

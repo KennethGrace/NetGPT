@@ -140,6 +140,27 @@ class QueueDrops(BaseModel):
     percent: float = Field(description="dropped_packets as a percent of every packet the queue was given, sent or dropped.")
 
 
+class CableLoss(BaseModel):
+    """
+    What one end of a cable sent over a window, beside what the other end counted
+    arriving. A packet lost on the cable or circuit between them, or by a failing
+    optic, is counted at neither end: not as an error, and not as a discard.
+    """
+
+    sender: str = Field(description="The sending port, as device:port.")
+    receiver: str = Field(description="The port at the cable's other end, as device:port.")
+    minutes: float = Field(description="How far back the figures go.")
+    sent: int = Field(description="Packets the sender counted sending.")
+    arrived: int = Field(description="Packets the receiver counted arriving, those with errors included.")
+    lost: int = Field(description="sent less arrived: packets neither end counted reaching the receiver. 0 if more arrived.")
+    percent: float = Field(description="lost as a percent of sent.")
+    margin_percent: float = Field(
+        description="How far percent can be off without anything lost. The two devices refresh their counters on their own, "
+        "about once a second, so up to about a second's packets at each end of the window, and at least one, are counted "
+        "at one end and not yet at the other. A percent within the margin may be no loss at all; over a longer window the margin is smaller."
+    )
+
+
 class InterfaceTraffic(BaseModel):
     """
     One port's traffic and errors over the last minutes, worked out from the counters
@@ -171,6 +192,16 @@ class InterfaceTraffic(BaseModel):
         default_factory=list,
         description="Each output queue that dropped packets over the window for lack of room, and what share of its "
         "packets those were. Empty if none did, or if NetGPT doesn't read the platform's queues.",
+    )
+    cable: str | None = Field(
+        None,
+        description="The port at the other end of this port's cable (from LLDP), as device:port, when NetGPT polls it too.",
+    )
+    lost_in: CableLoss | None = Field(
+        None, description="Of the packets the port at the cable's other end sent this one, how many never arrived here."
+    )
+    lost_out: CableLoss | None = Field(
+        None, description="Of the packets this port sent, how many never arrived at the port at the cable's other end."
     )
 
 

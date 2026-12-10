@@ -735,11 +735,12 @@ code .mention { margin: 0; }
 #map-graph .link .port.flagged { visibility: visible; }
 #map-graph .rate { font: 10px var(--font-mono); fill: var(--ink); font-variant-numeric: tabular-nums; visibility: hidden; }
 #map-graph .link.focus .rate { visibility: visible; }
+#map-graph .link .rate.lossy { visibility: visible; fill: var(--warn); font-weight: 700; }
 /* A crowded map: names, ports, and rates only on what stands out, and on what the pointer is on. */
 #map-graph.crowded .node.focus:not(.kind-device):not(.lit):not(.spot):not(.selected):not(.hovered):not(.beside) .label { display: none; }
 #map-graph.overview .link:not(.spot):not(.selected):not(.hovered):not(.beside) .port:not(.flagged):not(.network),
 #map-graph.crowded .link:not(.lit):not(.spot):not(.selected):not(.hovered) .port:not(.flagged),
-#map-graph.crowded .link:not(.lit):not(.spot):not(.selected):not(.hovered) .rate { visibility: hidden; }
+#map-graph.crowded .link:not(.lit):not(.spot):not(.selected):not(.hovered) .rate:not(.lossy) { visibility: hidden; }
 
 /* Traffic lanes: one per direction, colored by share of port speed from a one-hue ramp,
    validated as an ordinal ramp against the table in both modes. */

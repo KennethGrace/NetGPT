@@ -224,20 +224,20 @@ def _neighbor_id(record: LldpNeighbor) -> str:
     return record.neighbor or record.neighbor_chassis_id or f"unknown neighbor of {record.device} {record.interface}"
 
 
-def _named_as_their_own(neighbors: list[LldpNeighbor], interfaces: list[Interface]) -> list[LldpNeighbor]:
+def _named_as_their_own(neighbors: list[LldpNeighbor], ports: Iterable[tuple[str, str]]) -> list[LldpNeighbor]:
     """
     The neighbors, with each far port named as the far device names it, when that
-    device's interfaces were read. A device may send an abbreviation as its port ID
-    (Cisco's switches send Gi1/0/51 for GigabitEthernet1/0/51), and both ends of a
-    cable must name its ports alike to be one link. An abbreviation that could be
-    more than one of the device's ports is left as it was sent.
+    device's ports (device, name) are known. A device may send an abbreviation as its
+    port ID (Cisco's switches send Gi1/0/51 for GigabitEthernet1/0/51), and both ends
+    of a cable must name its ports alike to be one link. An abbreviation that could
+    be more than one of the device's ports is left as it was sent.
     """
     names: dict[str, set[str]] = defaultdict(set)
     by_number: dict[tuple[str, str], list[str]] = defaultdict(list)
-    for interface in interfaces:
-        names[interface.device].add(interface.name)
-        if (match := PORT_NAME.match(interface.name)) is not None:
-            by_number[(interface.device, match["number"])].append(interface.name)
+    for device, port in ports:
+        names[device].add(port)
+        if (match := PORT_NAME.match(port)) is not None:
+            by_number[(device, match["number"])].append(port)
 
     def own(device: str, port: str | None) -> str | None:
         if port is None or device not in names or port in names[device] or (match := PORT_NAME.match(port)) is None:
@@ -252,6 +252,35 @@ def _named_as_their_own(neighbors: list[LldpNeighbor], interfaces: list[Interfac
         record.model_copy(update={"neighbor_interface": own(_neighbor_id(record), record.neighbor_interface)})
         for record in neighbors
     ]
+
+
+def cables(neighbors: Iterable[LldpNeighbor], ports: Iterable[tuple[str, str]]) -> dict[tuple[str, str], tuple[str, str]]:
+    """
+    Each of the ports given, as (device, port), that is cabled straight to another of
+    them, and the port at the cable's other end: from LLDP, heard at either end or
+    both. A port on a shared segment (one that hears several neighbors, or is heard by
+    one that does) is on no cable, and nor is a port two others claim.
+    """
+    known = list(ports)
+    given = set(known)
+    seen: dict[Endpoint, list[LldpNeighbor]] = defaultdict(list)
+    for record in _named_as_their_own(list(neighbors), known):
+        seen[(record.device, record.interface)].append(record)
+    on_segment = _segments(seen)
+    claims: dict[Endpoint, set[Endpoint]] = defaultdict(set)
+    for near, records in seen.items():
+        for record in records:
+            far: Endpoint = (_neighbor_id(record), record.neighbor_interface)
+            if near in given and far in given and near not in on_segment and far not in on_segment:
+                claims[near].add(far)
+                claims[far].add(near)
+    found: dict[tuple[str, str], tuple[str, str]] = {}
+    for near, ends in claims.items():
+        if len(ends) == 1:
+            [far] = ends
+            if claims[far] == {near}:
+                found[(near[0], str(near[1]))] = (far[0], str(far[1]))
+    return found
 
 
 def _address_key(node: TopologyNode) -> tuple[int, ...]:
@@ -290,7 +319,7 @@ def build_topology(
     """
     graph = _Graph()
     interfaces = list(interfaces)
-    neighbors = _named_as_their_own(neighbors, interfaces)
+    neighbors = _named_as_their_own(neighbors, ((interface.device, interface.name) for interface in interfaces))
     inventory = {device.name: device for device in devices}
     failed: dict[str, list[str]] = defaultdict(list)
     for error in errors:

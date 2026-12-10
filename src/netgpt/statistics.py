@@ -3,7 +3,9 @@ The statistics module polls every device's interface counters on an interval and
 turns them into rates: bits per second each way, a share of the port's speed, and
 the errors, discards, and link flaps counted between polls. Where a platform reads
 them, each port's output queues are polled with it, so traffic can say which queue
-dropped packets for lack of room.
+dropped packets for lack of room. Where two polled ports share a cable, what one
+counted sending beside what the other counted arriving says what the cable lost,
+which neither end counts as an error.
 
 Counters only grow, so a rate is the difference between two readings over the time
 between them. A counter that goes backwards was reset (the device restarted, or
@@ -20,7 +22,9 @@ conversation and keeps asking for again as the poller takes new samples.
 from __future__ import annotations
 
 import asyncio
+import bisect
 import contextlib
+import itertools
 import logging
 import re
 import time
@@ -32,8 +36,10 @@ from pydantic import BaseModel, Field
 
 from netgpt.inventory import Inventory, InventoryError
 from netgpt.platforms import PLATFORMS, Platform, PlatformError, connect
-from netgpt.primitives import DeviceError, InterfaceTraffic, QueueDrops
-from netgpt.store import MemoryStore, QueueRate, Rate, Store, StoreError, combine, combine_queues
+from netgpt.primitives import CableLoss, DeviceError, InterfaceTraffic, QueueDrops
+from netgpt.store import (
+    MemoryStore, QueueRate, Rate, Sample, Store, StoreError, combine, combine_queues, differences, measurable,
+)
 
 logger = logging.getLogger("netgpt")
 
@@ -51,6 +57,9 @@ Metric = Literal["traffic", "percent", "errors"]
 UNITS: dict[str, str] = {"traffic": "Mbit/s", "percent": "% of port speed", "errors": "errors and discards per {step}"}
 # The page has six colors for ports, each port's in and out drawn in one of them.
 MAX_CHART_PORTS = 6
+# Each device refreshes its counters on a clock of its own (SR Linux about once a second, on the WAN lab's IXR-D2Ls),
+# so two devices' counters read together can be up to this many seconds apart, besides the moments their answers arrived.
+COUNTER_LAG = 1.0
 
 
 class ChartError(ValueError):
@@ -132,6 +141,86 @@ def step_for(seconds: float, interval: float) -> int | None:
 def significant(value: float, figures: int = 3) -> float:
     """A value to a few significant figures, so a small share stays readable: 0.000237, not 0.0."""
     return float(f"{value:.{figures}g}")
+
+
+@dataclass(frozen=True)
+class Packets:
+    """What one port counted sending, and arriving, between two polls."""
+
+    start: float
+    end: float
+    sent: int
+    arrived: int
+
+
+def packets(samples: Sequence[Sample], longest: float, add_errors: bool) -> list[Packets]:
+    """
+    Each interval between a port's samples, oldest first, with the packets it counted
+    sending and arriving: those with errors included, added to in_packets if the
+    platform leaves them out (add_errors). An interval with a reset, or longer than
+    longest, isn't measured.
+    """
+    found = []
+    for earlier, later in itertools.pairwise(samples):
+        grew = differences(earlier.counters, later.counters, ("in_packets", "out_packets", "in_errors"))
+        if grew is None or not measurable(later.at - earlier.at, longest):
+            continue
+        arrived = grew["in_packets"] + (grew["in_errors"] if add_errors else 0)
+        found.append(Packets(start=earlier.at, end=later.at, sent=grew["out_packets"], arrived=arrived))
+    return found
+
+
+def cable_loss(sender: str, receiver: str, sent: Sequence[Packets], received: Sequence[Packets]) -> CableLoss | None:
+    """
+    What one end of a cable sent beside what the other counted arriving, over the
+    intervals both measured from the same polls, or None if there are none.
+
+    Within an unbroken run of intervals, packets counted at one end a moment before
+    the other cancel out, so only the run's two ends can be off: by what the sender
+    sent in COUNTER_LAG, and in the moments between the two devices' answers, and
+    never by less than a packet, since a packet is counted whole on either side of a
+    refresh. That is the margin.
+    """
+    ends = [interval.end for interval in received]
+    pairs: list[tuple[Packets, Packets]] = []
+    for one in sent:
+        index = bisect.bisect_left(ends, one.end)
+        for other in received[max(0, index - 1) : index + 1]:
+            # The same two polls, at each end: half the shorter interval is far closer than the next poll.
+            near = min(one.end - one.start, other.end - other.start) / 2
+            if abs(other.end - one.end) < near and abs(other.start - one.start) < near:
+                pairs.append((one, other))
+                break
+    if not pairs:
+        return None
+
+    def edge(one: Packets, other: Packets, apart: float) -> float:
+        """What the sender sent while the two devices' counters could disagree at one end of a run."""
+        # A link carrying only hellos sends a packet every few seconds, and one of them can still be on either side.
+        return max(1.0, max(one.sent, other.arrived) / (one.end - one.start) * (COUNTER_LAG + apart))
+
+    margin = 0.0
+    run_start = 0
+    for index, (one, other) in enumerate(pairs):
+        last = index + 1 == len(pairs) or pairs[index + 1][0].start != one.end or pairs[index + 1][1].start != other.end
+        if last:
+            first, first_other = pairs[run_start]
+            margin += edge(first, first_other, abs(first.start - first_other.start))
+            margin += edge(one, other, abs(one.end - other.end))
+            run_start = index + 1
+    total_sent = sum(one.sent for one, _ in pairs)
+    total_arrived = sum(other.arrived for _, other in pairs)
+    lost = max(0, total_sent - total_arrived)
+    return CableLoss(
+        sender=sender,
+        receiver=receiver,
+        minutes=round((pairs[-1][0].end - pairs[0][0].start) / 60, 1),
+        sent=total_sent,
+        arrived=total_arrived,
+        lost=lost,
+        percent=significant(100 * lost / total_sent) if total_sent else 0.0,
+        margin_percent=significant(100 * margin / total_sent, 2) if total_sent else 0.0,
+    )
 
 
 def queue_drops(rates: Sequence[QueueRate], classes: dict[str, list[str]]) -> list[QueueDrops]:
@@ -266,6 +355,11 @@ class Poller:
             for device in inventory.devices
             if device.platform in platforms
         }
+        self._errors_left_out = {
+            device.name: not platforms[device.platform].in_packets_count_errors
+            for device in inventory.devices
+            if device.platform in platforms
+        }
         # Each device's error from its latest poll, while it keeps failing.
         self._errors: dict[str, str] = {}
         self._users = 0
@@ -351,15 +445,51 @@ class Poller:
             self._drops_counted_in.get(device),
         )
 
-    async def traffic(self, devices: list[str] | None, minutes: float) -> tuple[list[InterfaceTraffic], list[DeviceError]]:
-        """Each port's traffic over the last minutes, on the named devices or all of them, and why any device has none."""
+    async def losses(
+        self, ports: list[tuple[str, str]], cables: dict[tuple[str, str], tuple[str, str]], since: float
+    ) -> dict[tuple[str, str], tuple[CableLoss | None, CableLoss | None]]:
+        """
+        For each port on a cable, what never arrived from the cable's other end, and
+        what it sent that never arrived there, from both ends' samples since a moment,
+        poll by poll: at most the last MOST_POINTS polls.
+        """
+        since = max(since, self._clock() - poll_by_poll(self.interval))
+        read: dict[tuple[str, str], list[Packets]] = {}
+
+        async def intervals(device: str, port: str) -> list[Packets]:
+            if (device, port) not in read:
+                samples = await self.store.samples(device, port, since)
+                read[(device, port)] = packets(samples, LONGEST_GAP * self.interval, self._errors_left_out.get(device, True))
+            return read[(device, port)]
+
+        found = {}
+        for near in ports:
+            if (far := cables.get(near)) is None:
+                continue
+            here, there = f"{near[0]}:{near[1]}", f"{far[0]}:{far[1]}"
+            found[near] = (
+                cable_loss(there, here, await intervals(*far), await intervals(*near)),
+                cable_loss(here, there, await intervals(*near), await intervals(*far)),
+            )
+        return found
+
+    async def traffic(
+        self, devices: list[str] | None, minutes: float, cables: dict[tuple[str, str], tuple[str, str]] | None = None
+    ) -> tuple[list[InterfaceTraffic], list[DeviceError]]:
+        """
+        Each port's traffic over the last minutes, on the named devices or all of them,
+        and why any device has none. A port on one of the cables, (device, port) to the
+        same at the cable's other end, says what was lost on it each way.
+        """
         known = [device.name for device in self._inventory.devices]
         names = devices or known
+        cables = cables or {}
         seconds = min(minutes * 60, self.reach)
         since, step = self._clock() - seconds, step_for(seconds, self.interval)
         items: list[InterfaceTraffic] = []
         errors: list[DeviceError] = []
         polled = await self.ports()
+        lost = await self.losses([(device, port) for device, port in polled if device in names], cables, since)
         for name in names:
             try:
                 self._inventory.get(name)
@@ -368,6 +498,10 @@ class Poller:
                 continue
             ports = [port for device, port in polled if device == name]
             found = [summary for port in ports if (summary := await self.summary(name, port, since, step))]
+            for summary in found:
+                if (key := (name, summary.interface)) in lost:
+                    summary.cable = f"{cables[key][0]}:{cables[key][1]}"
+                    summary.lost_in, summary.lost_out = lost[key]
             items.extend(found)
             if name in self._errors:
                 errors.append(DeviceError(device=name, error=self._errors[name]))

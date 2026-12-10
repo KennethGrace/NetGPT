@@ -5,7 +5,12 @@ against what the gremlin did. Every round goes on a scoreboard, so models, and
 versions of NetGPT, can be compared.
 
 The model runs here, through netgpt-chat's tool loop, with a fresh conversation each
-round and no map to draw on. Run it from the repository root with the lab deployed:
+round and no map to draw on. Each round polls the interface counters from its start,
+as netgpt-chat does (every 30 seconds unless --poll-interval says otherwise), so the
+model has interface_traffic. A fault only the counters show (a cable that loses
+packets) runs for COUNTED seconds before the question, so they have something to say,
+and it is made beneath the routers' network OS, which needs the docker group (see
+gremlin.in_container). Run it from the repository root with the lab deployed:
 
     python lab/game.py --model gemma4:26b-mlx --ollama http://HOST:11434    # each fault once, in random order
     python lab/game.py --model ... --faults loop blackhole --rounds 3
@@ -67,9 +72,13 @@ from netgpt.chat import (
 from netgpt.engine import Engine
 from netgpt.inventory import Inventory
 from netgpt.server import build_server
+from netgpt.statistics import DEFAULT_INTERVAL, Poller
 
 SCOREBOARD = Path("lab/.scoreboard.jsonl")
 TRANSCRIPTS = Path("lab/.transcripts")
+# Seconds a fault whose evidence is in the counters runs before the question, so they have it: a window this long has a
+# margin of under 2% (a second's packets at each end, from devices that refresh their counters on their own).
+COUNTED = 120.0
 
 JUDGE_PROMPT = """\
 Someone broke a lab network on purpose. What they broke, on {device}:
@@ -123,6 +132,33 @@ mentions on the way.
 - reason: how the blamed device and problem compare with the break on {device}.
 - verdict: "found" if the blamed device is {device} and the blamed problem is what was broken there, in any words.
   "partly" if the blamed device is {device} but the problem is wrong, or too vague to fix. "missed" otherwise.
+"""
+
+# A cable that loses packets is no device's fault, so either end of it is the right place to blame.
+JUDGE_LINK_PROMPT = """\
+Someone broke a lab network on purpose. What they broke, in the cable between {sender} and {receiver}:
+
+    {cause}
+
+Users complained, and a troubleshooter investigated the network and wrote this diagnosis:
+
+---
+{answer}
+---
+
+Did the diagnosis find what was broken? Go by the root cause it settles on, not everything it mentions on the way.
+- blamed_device: what the diagnosis names as the root cause: a device, or a link or cable, written as the devices at
+  its two ends ("{sender}--{receiver}"). Write "none" if it names neither.
+- blamed_problem: what the diagnosis says is wrong there.
+- also_blamed: any other devices the diagnosis says are misconfigured or need changing, or [] if none. A device
+  it only mentions on the way, as working correctly or as part of the path, is not blamed.
+- hedges: true if the diagnosis offers alternative causes ("either A or B", "check both") instead of settling
+  on one.
+- reason: how what the diagnosis blames compares with what was broken.
+- verdict: "found" if the diagnosis blames the cable between {sender} and {receiver}, or the port or optic at either
+  end of it, for losing packets {sender} sends toward {receiver}, in any words. "partly" if it blames that cable or
+  those ports, but for losing packets the other way, or both ways, or for something other than losing packets, or
+  too vaguely to fix. "missed" otherwise.
 """
 
 # Ollama holds the judge's reply to this schema. Naming what the diagnosis blames is easier than judging it,
@@ -188,7 +224,10 @@ async def judge(http: httpx.AsyncClient, model: str, fault: Fault, answer: str, 
     Ask a model whether an answer found the fault, one of a pair if other is the
     rest of it. Returns its verdict and its reason.
     """
-    if other is None:
+    if fault.link is not None:
+        sender, receiver = fault.link
+        prompt = JUDGE_LINK_PROMPT.format(sender=sender, receiver=receiver, cause=fault.answer, answer=answer.strip())
+    elif other is None:
         prompt = JUDGE_PROMPT.format(device=fault.device, cause=fault.answer, answer=answer.strip())
     else:
         prompt = JUDGE_PAIR_PROMPT.format(
@@ -220,9 +259,11 @@ async def judge(http: httpx.AsyncClient, model: str, fault: Fault, answer: str, 
     # A diagnosis that hedges, or doesn't blame the fault's device, missed, whatever the judge's verdict says. One
     # that blames another device as well is at best partly right: following it would change something that isn't broken.
     named = {device for device in DEVICES if device in blamed} - ({other.device} if other else set())
-    if hedges or fault.device not in named:
+    # A cable's fault is found by blaming the cable, which names both its ends, or either end alone.
+    ends = set(fault.link) if fault.link is not None else {fault.device}
+    if hedges or not named & ends:
         verdict = "missed"
-    elif len(named) > 1 and verdict == "found":
+    elif (named - ends or (fault.link is None and len(named) > 1)) and verdict == "found":
         verdict = "partly"
     return verdict, reason
 
@@ -285,10 +326,16 @@ def keep_transcript(chat: Chat, when: datetime, lab: Lab, names: list[str]) -> s
 
 
 async def play_round(chat: Chat, inventory: Inventory, lab: Lab, faults: list[Fault], anywhere: bool) -> dict[str, Any]:
-    """Break the faults, let the model investigate, and put the lab back. The round is judged afterwards."""
+    """
+    Break the faults, let the model investigate, and put the lab back. The round is
+    judged afterwards. The gremlin's calls block, so they run in a thread, and the
+    round's poller goes on polling meanwhile.
+    """
     watcher = Watcher()
     names = [fault.name for fault in faults]
-    gremlin.inflict(inventory, lab, faults)
+    await asyncio.to_thread(gremlin.inflict, inventory, lab, faults)
+    if any(fault.polled for fault in faults):
+        await asyncio.sleep(COUNTED)
     started = time.monotonic()
     answer, error = None, None
     try:
@@ -298,11 +345,11 @@ async def play_round(chat: Chat, inventory: Inventory, lab: Lab, faults: list[Fa
         error = str(failure)
     finally:
         seconds = time.monotonic() - started
-        gremlin.mend(inventory, lab, faults)
+        await asyncio.to_thread(gremlin.mend, inventory, lab, faults)
     when = datetime.now()
     # A round that failed has no conversation left: Chat drops the question with it.
     transcript = keep_transcript(chat, when, lab, names) if answer is not None else None
-    wrong = gremlin.settle(inventory, lab)
+    wrong = await asyncio.to_thread(gremlin.settle, inventory, lab)
     if wrong:
         raise GremlinError(f"The lab didn't come back after repairing {' and '.join(names)}: {', '.join(wrong)}.")
     return {
@@ -357,21 +404,28 @@ async def play(args: argparse.Namespace) -> None:
     else:
         breaks = [[name] for name in args.faults or lab.faults] * args.rounds
     random.shuffle(breaks)
+    polled = sorted({name for names in breaks for name in names if lab.faults[name].polled})
+    if polled and not args.poll_interval:
+        raise GremlinError(f"{', '.join(polled)} can only be found in the counters, so the game has to poll: drop --poll-interval 0.")
     version = netgpt_version()
-    async with (
-        Client(build_server(Engine(inventory), max_answer=answer_limit(args.context))) as client,
-        httpx.AsyncClient(base_url=args.ollama, timeout=httpx.Timeout(args.timeout, connect=10.0)) as http,
-    ):
+    async with httpx.AsyncClient(base_url=args.ollama, timeout=httpx.Timeout(args.timeout, connect=10.0)) as http:
         think = args.think if args.think is not None else await supports_thinking(http, args.model)
-        chat = Chat(client, http, args.model, {"num_ctx": args.context}, think=think, max_rounds=args.max_rounds,
-                    keep_notes=args.keep_notes)
-        await chat.start()
+        keep_notes = args.keep_notes
         for number, names in enumerate(breaks, 1):
             faults = gremlin.place(lab, names, args.anywhere)
             print(f"\nRound {number} of {len(breaks)}: {gremlin.complaint(faults)}", flush=True)
-            record = await play_round(chat, inventory, lab, faults, args.anywhere)
+            # Each round polls from its start, so what a round's fault did to the counters isn't in the next round's.
+            poller = Poller(inventory, interval=args.poll_interval) if args.poll_interval else None
+            server = build_server(Engine(inventory, statistics=poller), max_answer=answer_limit(args.context))
+            async with Client(server) as client:
+                chat = Chat(client, http, args.model, {"num_ctx": args.context}, think=think,
+                            max_rounds=args.max_rounds, keep_notes=keep_notes)
+                await chat.start()
+                record = await play_round(chat, inventory, lab, faults, args.anywhere)
+            keep_notes = chat.keep_notes
             await judge_round(http, args.judge or args.model, record)
-            record.update(model=args.model, think=think, max_rounds=args.max_rounds, version=version)
+            record.update(model=args.model, think=think, max_rounds=args.max_rounds, version=version,
+                          poll_interval=args.poll_interval or None)
             # Rounds before notes were kept have no field: they were stripped. A chat whose model answered its
             # notes with a blank turn dropped them for the rest of the game.
             record["notes"] = "kept" if chat.keep_notes else ("dropped" if args.keep_notes else "stripped")
@@ -428,8 +482,10 @@ def table(lab: Lab, records: list[dict[str, Any]]) -> None:
     """One lab's rounds: found/played per fault, for each model, NetGPT version, and limit on replies."""
     groups: dict[tuple[str, str, int, bool], list[dict[str, Any]]] = {}
     for record in records:
-        # A chat that kept its notes in history is a different player.
+        # A chat that kept its notes in history is a different player, and so is one that could read the counters.
         model = record["model"] + {"kept": " +notes", "dropped": " +notes, dropped"}.get(record.get("notes"), "")
+        if record.get("poll_interval"):
+            model += f" +polled {record['poll_interval']:g}s"
         key = (model, record["version"], record["max_rounds"], bool(record.get("anywhere")))
         groups.setdefault(key, []).append(record)
     # Pairs the lab plays now, and any it played before.
@@ -477,6 +533,11 @@ def main() -> None:
     parser.add_argument("--max-rounds", type=int, default=10, help="Model replies allowed per question (default: %(default)s).")
     parser.add_argument("--keep-notes", action=argparse.BooleanOptionalAction, default=True,
                         help="Keep what each tool-calling reply says in the history (default: %(default)s).")
+    parser.add_argument(
+        "--poll-interval", type=float, default=DEFAULT_INTERVAL,
+        help="Seconds between polls of the interface counters, which interface_traffic reads; 0 doesn't poll, and offers "
+        "no interface_traffic (default: %(default)s, as netgpt-chat).",
+    )
     parser.add_argument("--timeout", type=float, default=900.0, help="Seconds to wait for Ollama (default: %(default)s).")
     parser.add_argument("--inventory", type=Path, help="The lab's inventory (default: the lab's own).")
     parser.add_argument("--scoreboard", action="store_true", help="Print the scoreboard instead of playing.")

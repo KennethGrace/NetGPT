@@ -54,7 +54,9 @@ from netgpt.primitives import (
     Route,
 )
 from netgpt.statistics import Chart, ChartError, Metric, Poller
-from netgpt.topology import Layer, PlaneChoice, Topology, build_l3, build_ospf, build_topology, ospf_mismatches, port_of
+from netgpt.topology import (
+    Layer, PlaneChoice, Topology, build_l3, build_ospf, build_topology, cables, ospf_mismatches, port_of,
+)
 from netgpt.views import View, focused, make_view
 
 logger = logging.getLogger("netgpt")
@@ -387,10 +389,17 @@ class Engine:
     async def traffic(
         self, devices: list[str] | None = None, minutes: float = 15, interface: list[str] | None = None
     ) -> Collection[InterfaceTraffic]:
-        """Each port's traffic and errors over the window, on the ports asked for. Raises StoreError if the store fails."""
+        """
+        Each port's traffic and errors over the window, on the ports asked for, and on
+        a cable between two polled ports, what was lost on it each way. Raises
+        StoreError if the store fails.
+        """
         ports = filters.ports(interface)
         names = [self.inventory.name_of(name) for name in devices] if devices else None
-        items, errors = await self.poller().traffic(names, minutes)
+        poller = self.poller()
+        # Every device's LLDP, not only the ones asked about: a cable is found from either end.
+        neighbors, _ = await self.collect(None, "lldp_neighbors", optional=True)
+        items, errors = await poller.traffic(names, minutes, cables(neighbors, await poller.ports()))
         kept = [item for item in items if filters.on_port(ports, item.interface)]
         return Collection[InterfaceTraffic](items=kept, errors=errors)
 

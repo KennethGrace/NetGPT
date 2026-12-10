@@ -178,6 +178,10 @@ class SRLinuxPlatform(Platform):
     # IXR-D2Ls (25.10.5), out-error-packets was the sum of the queues' dropped-packets, read in one get, and
     # out-discarded-packets was 0.
     queue_drops_counted_in = "out_errors"
+    # in-packets is its unicast, multicast, and broadcast packets, errors, and discards together, and out-packets
+    # leaves out the queues' drops (on the WAN lab's IXR-D2Ls, 2026-12-10). NX-OS's in_packets leaves errors out (a
+    # 9396PX's port with 222), and Junos's is its unicast, multicast, and broadcast packets, so the same is assumed.
+    in_packets_count_errors = True
 
     def __init__(
         self,

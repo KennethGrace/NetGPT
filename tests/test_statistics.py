@@ -13,10 +13,12 @@ import pytest
 
 from netgpt.inventory import Inventory
 from netgpt.primitives import InterfaceCounters, QueueDrops
-from netgpt.statistics import ChartError, Poller, describe_chart, duration, per, speed_name, step_for
+from netgpt.statistics import (
+    ChartError, Packets, Poller, cable_loss, describe_chart, duration, packets, per, speed_name, step_for,
+)
 from netgpt.store import MemoryStore, Rate, Sample, StoreError
 
-from fakes import FakePlatform, QueuedPlatform
+from fakes import CabledPlatform, FakePlatform, QueuedPlatform
 
 
 class Clock:
@@ -291,3 +293,75 @@ async def test_a_chart_of_names_nobody_polls_or_too_many_ports_is_refused(invent
     await polls.store.add(1000, [reading(0).model_copy(update={"interface": f"ethernet-1/{port}"}) for port in range(2, 8)])
     with pytest.raises(ChartError, match="That is 7 ports; a chart has room for 6"):
         await polls.chart("t", ["leaf1"], "traffic", 15)
+
+
+CABLE = {("leaf1", "ethernet-1/1"): ("leaf2", "ethernet-1/1"), ("leaf2", "ethernet-1/1"): ("leaf1", "ethernet-1/1")}
+
+
+@pytest.mark.anyio
+async def test_packets_one_end_of_a_cable_sent_and_the_other_never_counted_are_lost_each_way(
+    inventory: Inventory, counter_reads: dict[str, int]
+) -> None:
+    clock = Clock()
+    polls = Poller(inventory, platforms={"fake": CabledPlatform}, interval=30, store=MemoryStore(), clock=clock)
+    for _ in range(4):
+        await polls.poll()
+        clock.now += 30
+    items, _ = await polls.traffic(["leaf1", "leaf2"], minutes=15, cables=CABLE)
+    leaf1, leaf2 = items
+    assert (leaf1.cable, leaf2.cable) == ("leaf2:ethernet-1/1", "leaf1:ethernet-1/1")
+    out = leaf1.lost_out
+    assert out is not None and leaf2.lost_in == out
+    assert (out.sender, out.receiver, out.minutes) == ("leaf1:ethernet-1/1", "leaf2:ethernet-1/1", 1.5)
+    # leaf2's 2 errors a read arrived, though its in_packets leaves them out.
+    assert (out.sent, out.arrived, out.lost, out.percent) == (30_000, 29_700, 300, 1.0)
+    # A second's packets at each end of the window: 10,000 sent every 30 seconds.
+    assert out.margin_percent == 2.2
+    back = leaf1.lost_in
+    assert back is not None and leaf2.lost_out == back
+    assert (back.sender, back.sent, back.arrived, back.lost, back.percent) == ("leaf2:ethernet-1/1", 30_000, 30_000, 0, 0.0)
+
+
+@pytest.mark.anyio
+async def test_a_port_on_no_cable_says_nothing_about_loss(inventory: Inventory, counter_reads: dict[str, int]) -> None:
+    clock = Clock()
+    polls = Poller(inventory, platforms={"fake": CabledPlatform}, interval=30, store=MemoryStore(), clock=clock)
+    for _ in range(2):
+        await polls.poll()
+        clock.now += 30
+    items, _ = await polls.traffic(["leaf1"], minutes=15)
+    assert [(item.cable, item.lost_in, item.lost_out) for item in items] == [(None, None, None)]
+
+
+def test_loss_is_counted_over_the_intervals_both_ends_measured_and_each_unbroken_runs_ends_set_the_margin() -> None:
+    sent = [Packets(start, start + 30, 1_000, 0) for start in (0, 30, 60, 90)]
+    # The receiver's counters reset between 30 and 60, and its answers arrived 0.2 seconds after the sender's.
+    received = [Packets(start + 0.2, start + 30.2, 0, 990) for start in (0, 60, 90)]
+    found = cable_loss("a:1", "b:1", sent, received)
+    assert found is not None
+    assert (found.sent, found.arrived, found.lost, found.percent, found.minutes) == (3_000, 2_970, 30, 1.0, 2.0)
+    # Two runs, so four ends, each 1,000 packets in 30 seconds for 1.2 seconds: 160 packets of 3,000.
+    assert found.margin_percent == 5.3
+    # A receiver whose polls fall half an interval away from the sender's is measuring other moments.
+    assert cable_loss("a:1", "b:1", sent, [Packets(start + 15, start + 45, 0, 990) for start in (0, 30, 60)]) is None
+
+
+def test_a_link_carrying_only_hellos_is_never_given_less_than_a_packet_of_margin_at_each_end_of_a_run() -> None:
+    # A backup link: a hello every few seconds, and one counted sent a moment before the far end's counters refreshed.
+    sent = [Packets(start, start + 30, packets, 0) for start, packets in ((0, 4), (30, 4), (60, 4), (90, 3))]
+    received = [Packets(start, start + 30, 0, packets) for start, packets in ((0, 4), (30, 4), (60, 3), (90, 3))]
+    found = cable_loss("a:1", "b:1", sent, received)
+    assert found is not None
+    assert (found.sent, found.lost, found.percent) == (15, 1, 6.67)
+    # A second's packets is a seventh of one, but a packet is counted whole: one at each end of the run, 2 of 15.
+    assert found.margin_percent == 13
+
+
+def test_an_interval_with_a_reset_or_a_gap_isnt_counted_and_errors_are_added_where_in_packets_leaves_them_out() -> None:
+    def sample(at: float, packets_in: int, errors: int = 0) -> Sample:
+        counters = reading(0).model_copy(update={"in_packets": packets_in, "out_packets": packets_in, "in_errors": errors})
+        return Sample(at, counters)
+
+    samples = [sample(0, 100), sample(30, 200, 5), sample(60, 50), sample(90, 150), sample(300, 900)]
+    assert packets(samples, longest=90, add_errors=True) == [Packets(0, 30, 100, 105), Packets(60, 90, 100, 100)]
+    assert packets(samples, longest=90, add_errors=False) == [Packets(0, 30, 100, 100), Packets(60, 90, 100, 100)]

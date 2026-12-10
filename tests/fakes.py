@@ -165,8 +165,9 @@ RECORDED_WAN = {device.name: {path: f"wan/{device.name}/{name}" for path, name i
 
 
 class RecordedWan(NamedTuple):
-    """Every WAN lab device's interfaces, OSPF, and routes, as the SR Linux driver parses them."""
+    """Every WAN lab device's LLDP, interfaces, OSPF, and routes, as the SR Linux driver parses them."""
 
+    neighbors: list[LldpNeighbor]
     interfaces: list[Interface]
     ospf_interfaces: list[OspfInterface]
     ospf_neighbors: list[OspfNeighbor]
@@ -182,11 +183,12 @@ async def recorded_wan() -> RecordedWan:
     Needs NETGPT_TEST_PASSWORD set to anything.
     """
     credentials = Credentials(username="admin", password_env="NETGPT_TEST_PASSWORD")
-    wan = RecordedWan([], [], [], {})
+    wan = RecordedWan([], [], [], [], {})
     for info in WAN:
         transport, _ = replay(RECORDED_WAN[info.name])
         device = Device(name=info.name, host=info.host, platform=info.platform, credentials="lab")
         async with SRLinuxPlatform(device, credentials, transport=transport) as platform:
+            wan.neighbors.extend(await platform.lldp_neighbors())
             wan.interfaces.extend(await platform.interfaces())
             wan.ospf_interfaces.extend(await platform.ospf_interfaces())
             wan.ospf_neighbors.extend(await platform.ospf_neighbors())
@@ -354,6 +356,27 @@ def calls(name: str, arguments: dict[str, Any], call_id: str = "call_1", content
 def says(text: str) -> dict[str, Any]:
     """A model reply that answers."""
     return {"role": "assistant", "content": text}
+
+
+class CabledPlatform(FakePlatform):
+    """
+    The fake platform with leaf1's ethernet-1/1 cabled to leaf2's. Each read, each
+    port counts 10,000 more packets sent. leaf2 counts 9,898 arriving and 2 more with
+    errors, which in_packets leaves out (as NX-OS's does), so 100 of leaf1's never
+    arrive; leaf1 counts all 10,000 of leaf2's.
+    """
+
+    async def lldp_neighbors(self) -> list[LldpNeighbor]:
+        if self.device.name not in ("leaf1", "leaf2"):
+            return await super().lldp_neighbors()
+        other = "leaf2" if self.device.name == "leaf1" else "leaf1"
+        return [LldpNeighbor(device=self.device.name, interface="ethernet-1/1", neighbor=other, neighbor_interface="ethernet-1/1")]
+
+    async def interface_counters(self) -> list[InterfaceCounters]:
+        [port] = await super().interface_counters()
+        reads = FakePlatform.counter_reads[self.device.name]
+        arrived, errors = (9_898, 2) if self.device.name == "leaf2" else (10_000, 0)
+        return [port.model_copy(update={"out_packets": reads * 10_000, "in_packets": reads * arrived, "in_errors": reads * errors})]
 
 
 class QueuedPlatform(FakePlatform):

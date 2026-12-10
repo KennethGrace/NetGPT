@@ -12,10 +12,10 @@ import re
 import pytest
 
 from netgpt.primitives import ArpEntry, DeviceError, DeviceInfo, Interface, LldpNeighbor, MacEntry
-from netgpt.topology import Topology, TopologyNode, build_l3, build_topology
+from netgpt.topology import Topology, TopologyNode, build_l3, build_topology, cables
 from netgpt.views import ViewError, describe, focused, make_view, named
 
-from fakes import LAB, RecordedLab, SwitchedNetwork, recorded_lab
+from fakes import LAB, RecordedLab, SwitchedNetwork, recorded_lab, recorded_wan
 
 HOST1, HOST2, HOST3 = "192.168.11.2", "192.168.12.2", "192.168.12.3"
 LEAF1_UPLINK = "leaf1:ethernet-1/49--spine1:ethernet-1/1"
@@ -291,6 +291,45 @@ def test_a_short_name_that_could_be_two_ports_is_left_as_it_was_sent() -> None:
     ]
     topology = build_topology(devices, neighbors, [], [], is_management, [], interfaces)
     assert [link.id for link in topology.links] == ["access:Tw1/0/1--core:Ethernet1/1"]
+
+
+@pytest.mark.anyio
+async def test_the_wans_cables_are_found_from_lldp_at_either_end_and_its_management_mesh_is_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("NETGPT_TEST_PASSWORD", "not-used-by-the-mock")
+    neighbors = (await recorded_wan()).neighbors
+    found = cables(neighbors, {(record.device, record.interface) for record in neighbors})
+    one_way = {
+        ("hq-core", "ethernet-1/1"): ("ops-core", "ethernet-1/1"),
+        ("hq-core", "ethernet-1/3"): ("hq-dc", "ethernet-1/1"),
+        ("hq-core", "ethernet-1/10"): ("hq-sw1", "ethernet-1/1"),
+        ("hq-core", "ethernet-1/20"): ("branch", "ethernet-1/1"),
+        ("ops-core", "ethernet-1/20"): ("branch", "ethernet-1/2"),
+        ("ops-core", "ethernet-1/3"): ("ops-dc", "ethernet-1/1"),
+    }
+    assert found == one_way | {far: near for near, far in one_way.items()}
+
+
+def test_a_cable_is_named_as_each_device_names_its_ports_and_one_end_reporting_it_is_enough() -> None:
+    neighbors = [LldpNeighbor(device="core", interface="Ethernet1/1", neighbor="access", neighbor_interface="Gi1/0/51")]
+    ports = [("core", "Ethernet1/1"), ("access", "GigabitEthernet1/0/51"), ("access", "GigabitEthernet1/0/52")]
+    assert cables(neighbors, ports) == {
+        ("core", "Ethernet1/1"): ("access", "GigabitEthernet1/0/51"),
+        ("access", "GigabitEthernet1/0/51"): ("core", "Ethernet1/1"),
+    }
+
+
+def test_a_port_on_no_cable_between_two_polled_ports_or_claimed_by_two_has_no_cable() -> None:
+    neighbors = [
+        # spine1 isn't polled, so its cable to leaf1 is nobody's.
+        LldpNeighbor(device="leaf1", interface="ethernet-1/49", neighbor="spine1", neighbor_interface="ethernet-1/1"),
+        # leaf2 and leaf3 both say they are cabled to leaf4's ethernet-1/1.
+        LldpNeighbor(device="leaf2", interface="ethernet-1/1", neighbor="leaf4", neighbor_interface="ethernet-1/1"),
+        LldpNeighbor(device="leaf3", interface="ethernet-1/1", neighbor="leaf4", neighbor_interface="ethernet-1/1"),
+    ]
+    ports = [("leaf1", "ethernet-1/49"), *((f"leaf{number}", "ethernet-1/1") for number in (2, 3, 4))]
+    assert cables(neighbors, ports) == {}
 
 
 def test_a_host_behind_a_port_channel_is_followed_to_the_switch_its_members_are_cabled_to() -> None:

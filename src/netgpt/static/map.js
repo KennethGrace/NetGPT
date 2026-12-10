@@ -33,7 +33,10 @@
 // the traffic travels, ending in an arrowhead. A lane's color is its share of the
 // port's speed, from a one-hue ramp (--load-1 to -5 in app.css), and a focused
 // link's lanes are labeled with their rates. A port that counted errors in the
-// last few minutes gets a warning sign and the count beside its name. Selecting a
+// last few minutes gets a warning sign and the count beside its name, and a lane
+// whose cable lost packets on the way (sent at one end and never counted at the
+// other, by more than the counters' timing explains) gets one beside its rate,
+// with the share lost. Selecting a
 // link or a device charts its ports. Like the pins, the traffic is the viewer's
 // to hide.
 //
@@ -795,6 +798,21 @@ const netmap = (() => {
     return null;
   }
 
+  function lossOf(from, to) {
+    // What the cable lost from one end of a link to the other, when that is more than the two ends' counters, read a
+    // moment apart, could account for.
+    const here = measured(from);
+    const there = measured(to);
+    const loss = (here && here.lost_out) || (there && there.lost_in);
+    return loss && loss.percent > loss.margin_percent ? loss : null;
+  }
+
+  function lostText(loss) {
+    const lost = `${loss.lost.toLocaleString()} of the ${loss.sent.toLocaleString()} packets ${loss.sender} sent`;
+    return `${lost} never arrived at ${loss.receiver}: ${loss.percent}%, give or take ${loss.margin_percent}%, ` +
+      `in the last ${loss.minutes} minutes.`;
+  }
+
   function rateText(mbps, long = false) {
     // 38.2M on the map, 38.2 Mbit/s in the inspector: always three figures, so 47.0M sits evenly beside 47.1M.
     if (!mbps) return long ? "0 bit/s" : "0";
@@ -815,8 +833,10 @@ const netmap = (() => {
       const lanes = link.element.querySelectorAll(".lane");
       const rates = link.element.querySelectorAll(".rate");
       link.flows.forEach((flow, index) => {
+        const loss = flow && (index ? lossOf(b, a) : lossOf(a, b));
         lanes[index].setAttribute("class", flow ? `lane u${band(flow.percent)}` : "lane");
-        rates[index].textContent = flow ? rateText(flow.mbps) : "";
+        rates[index].textContent = flow ? rateText(flow.mbps) + (loss ? ` ⚠ ${Number(loss.percent.toPrecision(2))}% lost` : "") : "";
+        rates[index].classList.toggle("lossy", Boolean(loss));
       });
       const labels = link.element.querySelectorAll(".port");
       [a, b].forEach((end, index) => {
@@ -954,7 +974,7 @@ const netmap = (() => {
       row.append(item);
     });
     const flag = html("span", "item");
-    flag.append(html("span", "flag", "⚠"), document.createTextNode(`errors, last ${errorMinutes} minutes`));
+    flag.append(html("span", "flag", "⚠"), document.createTextNode(`errors, or packets lost on the cable, last ${errorMinutes} minutes`));
     row.append(flag, html("span", "", `Updated ${clock(trafficAt)}, every ${pollEvery} s.`));
     panel.append(row);
   }
@@ -973,13 +993,20 @@ const netmap = (() => {
       const { a, b } = link.data;
       link.flows.forEach((flow, index) => {
         if (!flow) return;
-        const [from, to] = index ? [b.node, a.node] : [a.node, b.node];
+        const [from, to] = index ? [b, a] : [a, b];
         const share = flow.percent == null ? "" : `, ${Number(flow.percent.toPrecision(2))}% of ${flow.speed}`;
-        panel.append(html("p", "", `${from} → ${to}: ${rateText(flow.mbps, true)}${share}`));
+        panel.append(html("p", "", `${from.node} → ${to.node}: ${rateText(flow.mbps, true)}${share}`));
+        const loss = lossOf(from, to);
+        if (loss) panel.append(html("p", "warned", `⚠ ${lostText(loss)}`));
       });
       for (const port of new Set([measured(a), measured(b)])) if (port) counted(panel, port);
     } else if (id && nodes.has(id)) {
-      for (const port of devicePorts(id)) counted(panel, port);
+      for (const port of devicePorts(id)) {
+        counted(panel, port);
+        for (const loss of [port.lost_out, port.lost_in]) {
+          if (loss && loss.percent > loss.margin_percent) panel.append(html("p", "warned", `⚠ ${lostText(loss)}`));
+        }
+      }
     } else {
       legend(panel);
     }
