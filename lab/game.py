@@ -153,8 +153,9 @@ Did the diagnosis find what was broken? Go by the root cause it settles on, not 
 - blamed_problem: what the diagnosis says is wrong there.
 - also_blamed: any other devices the diagnosis says are misconfigured or need changing, or [] if none. A device
   it only mentions on the way, as working correctly or as part of the path, is not blamed.
-- hedges: true if the diagnosis offers alternative causes ("either A or B", "check both") instead of settling
-  on one.
+- hedges: true if the diagnosis offers alternative causes in different places ("either A or B", "check both")
+  instead of settling on one. Naming what on that one cable could be failing (the cable itself, an optic or port at
+  either end, or the circuit) is not a hedge: they are one place, and what was broken names them too.
 - reason: how what the diagnosis blames compares with what was broken.
 - verdict: "found" if the diagnosis blames the cable between {sender} and {receiver}, or the port or optic at either
   end of it, for losing packets {sender} sends toward {receiver}, in any words. "partly" if it blames that cable or
@@ -444,14 +445,17 @@ def load_scoreboard() -> list[dict[str, Any]]:
 
 async def rejudge(args: argparse.Namespace) -> None:
     """
-    Judge every round on the scoreboard again, so that after the judge changes, every
-    round is scored by the same judge. Prints the rounds whose verdict changed. Rounds
-    from before there was a judge carry the rubric's verdict, which is kept as their
-    rubric. Don't run it while a game is playing: it rewrites the scoreboard.
+    Judge every round on the scoreboard again, or every round of --faults, so that after
+    the judge changes, every round is scored by the same judge. Prints the rounds whose
+    verdict changed. Rounds from before there was a judge carry the rubric's verdict,
+    which is kept as their rubric. Don't run it while a game is playing: it rewrites the
+    scoreboard.
     """
     records = load_scoreboard()
     async with httpx.AsyncClient(base_url=args.ollama, timeout=httpx.Timeout(args.timeout, connect=10.0)) as http:
         for record in records:
+            if args.faults and not set(args.faults) & {fault.name for fault in faults_of(record)}:
+                continue
             before = record["verdict"]
             record.setdefault("rubric", record["verdict"])
             await judge_round(http, args.judge or args.model, record)
@@ -521,7 +525,10 @@ def table(lab: Lab, records: list[dict[str, Any]]) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Play the gremlin's game: break the lab, ask a model why, keep score.")
     parser.add_argument("--lab", choices=list(gremlin.LABS), default="fabric", help="The lab to play in (default: %(default)s).")
-    parser.add_argument("--faults", nargs="+", choices=list(gremlin.FAULTS), help="Faults to play (default: all the lab's).")
+    parser.add_argument(
+        "--faults", nargs="+", choices=list(gremlin.FAULTS),
+        help="Faults to play (default: all the lab's), or with --rejudge, the faults whose rounds to judge again.",
+    )
     parser.add_argument("--pairs", action="store_true", help="Play the lab's pairs of faults, two broken at once.")
     parser.add_argument(
         "--anywhere", action="store_true", help="Break each fault in one of its places at random, not its usual one (WAN)."
