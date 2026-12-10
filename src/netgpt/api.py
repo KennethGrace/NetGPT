@@ -222,12 +222,12 @@ def validated(model: type[Query], given: dict[str, Any]) -> Any:
         raise RequestError(" ".join(problems)) from None
 
 
-def holds_token(request: Request, expected: bytes) -> bool:
-    """Whether the request carries the token: as a bearer token, or as the page's cookie."""
+def holds_token(request: Request, expected: bytes, cookie: bool = True) -> bool:
+    """Whether the request carries the token: as a bearer token, or (if cookie) as the page's cookie."""
     scheme, _, offered = request.headers.get("authorization", "").partition(" ")
     if scheme.lower() == "bearer":
         return secrets.compare_digest(offered.strip().encode(), expected)
-    return secrets.compare_digest(request.cookies.get(COOKIE, "").encode(), expected)
+    return cookie and secrets.compare_digest(request.cookies.get(COOKIE, "").encode(), expected)
 
 
 def refusal(message: str, status: int) -> JSONResponse:

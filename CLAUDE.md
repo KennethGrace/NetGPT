@@ -30,7 +30,7 @@ netgpt-chat --inventory lab/inventory.yml --model gemma4:e4b --ollama http://127
 netgpt-chat ... --web 127.0.0.1:8080    # sign-in token from $NETGPT_WEB_TOKEN, or printed
 netgpt-chat ... --poll-interval 10      # interface counters every 10 s (default 30; 0 turns polling off)
 netgpt-chat ... --store postgresql://netgpt@127.0.0.1:5432/netgpt   # keep them in TimescaleDB, across restarts
-netgpt-engine --inventory lab/wan/inventory.yml --listen 127.0.0.1:8081   # the API alone, no model; token from $NETGPT_ENGINE_TOKEN
+netgpt-engine --inventory lab/wan/inventory.yml --listen 127.0.0.1:8081   # the API and MCP over HTTP (/mcp), no model; token from $NETGPT_ENGINE_TOKEN
 netgpt-schema --out schema/netgpt.schema.json   # rewrite the contract after changing a record NetGPT sends
 python lab/record_fixtures.py           # re-record the lab's responses as test fixtures
 python lab/record_junos.py --inventory I --rename R   # record Junos devices' replies as renamed fixtures
@@ -58,7 +58,7 @@ python lab/game.py --lab wan --anywhere ...       # each fault at a random one o
 - `src/netgpt/server.py`: the MCP tools, the engine's face for models: what each tool is for, the shapes small models send, and the text the model reads. `display` exists only when `build_server(engine, display=True)`. `max_answer` refuses an answer bigger than a model can take, with what it holds and the filters that narrow it.
 - `src/netgpt/chat.py`, `web.py`: the Ollama tool loop, and the web page's server.
 - `src/netgpt/api.py`: the engine's face for programs: GET routes under `/api/v1/` answering with contract records, behind the page's token, with devices' answers shared (`engine.SharedReads`). The page mounts it.
-- `src/netgpt/service.py`: `netgpt-engine`, the engine on its own: the API at `/api/v1`, with the engine held running (and polling) for as long as the service runs. MCP over HTTP will join it here.
+- `src/netgpt/service.py`: `netgpt-engine`, the engine on its own: the API at `/api/v1` and the MCP tools at `/mcp` (stateless streamable HTTP, the token as a bearer token only), with the engine held running (and polling) for as long as the service runs.
 - `src/netgpt/contract.py`: the records NetGPT sends outside itself (views, charts, traffic, the primitives), and their JSON Schema. `schema/netgpt.schema.json` is the repository's copy, for other repositories to read.
 - `src/netgpt/static/`: the page. `registry.js` remembers every node the page has seen and gives each its tone; `map.js` is the map (the table) on vendored d3-force, with each link's traffic; `threads.js` marks names in the conversation and ties them to the map; `chart.js` draws charts in the conversation and the map's inspector; `app.js` is the conversation. `fonts/` holds the vendored fonts and their OFL licenses.
 - `lab/preview_page.py`: the page against a real inventory with a scripted model, for working on the page without one.
@@ -316,7 +316,12 @@ The chat is tuned against small local models (gemma4 e4b on CPU, 26b on a GPU or
   - Released as v0.5.0, with the version in the page's (i) card and in the chat's system prompt.
   - Known: a port written after its device is that device's, by proximity, so "its access ports (ethernet-1/1)" after another device's name goes to the wrong one. Chrome reports some answer streams ERR_ABORTED as they end, on main's page too, with the answer whole.
 - **Frontends track:**
-  - Phase 1: MCP over HTTP, behind a token, on `netgpt-engine` once Contract Phase 2 has built it.
+  - Phase 1: MCP over HTTP, behind a token, on `netgpt-engine`.
+    - 1a is done: `/mcp` beside `/api/v1`, with the tools `netgpt-mcp` offers (no `display`, since no client of it can draw yet) and `--max-answer`. They run on the engine itself, so they read live where the API shares.
+      - Stateless streamable HTTP with JSON answers (`stateless_http`, `json_response`): no tool keeps anything between calls or sends progress, so a client carries on across the engine's restarts.
+      - The token only as a bearer token (`BearerOnly`), and a 401 says `WWW-Authenticate: Bearer`. Listening on loopback, the SDK refuses a request naming another host (421), against DNS rebinding.
+      - Checked live on the WAN lab, on a second engine: the SDK's own client (every tool listed, OSPF and the polled traffic read in about 0.1 s, the guard refusing a reboot, 401 without the token), and Claude Code through `--mcp-config`, with the header read from an environment variable.
+    - 1b: the chat as a client of the engine, instead of embedding one, which ends two pollers on one store.
   - Phase 2: one login for the page and the endpoint.
   - Phase 3: the map inside MCP clients (MCP Apps).
 - **Contract track** (NetGPT as a project across repositories: this one holds the engine, its faces, and the labs, and owns the schemas the others read):
@@ -345,7 +350,7 @@ The chat is tuned against small local models (gemma4 e4b on CPU, 26b on a GPU or
       - Done: `POST /show`, `/ping`, and `/ping_sweep` with JSON bodies (pydantic, extras forbidden; any other content type refused, so a form on another site can't send one), on the live engine every time. The guard, inventory, and limits refuse with 400, a device's failure is 502, and a platform that can't run the command yet is 501. Checked live on the WAN lab through `netgpt-engine`: `show version`, the guard refusing a reboot, branch pinging ops-srv1 (3/3, 2.1 ms), and a sweep from ops-dc.
     - **Phase 2 is done:** the engine is its own class with two faces (MCP for models, the HTTP API for everything else), the page reads the API like any other frontend, and `netgpt-engine` serves it with no model.
     - **Not in Phase 2:** the model's views (what `display` draws) for other frontends. The chat would have to publish them.
-  - After Phase 2: MCP over HTTP (Frontends Phase 1) lands on `netgpt-engine` as `/mcp`, and the chat becomes a client of the engine instead of embedding one, which also ends two pollers on one store.
+  - After Phase 2: MCP over HTTP is on `netgpt-engine` as `/mcp` (Frontends 1a), and the chat becoming a client of the engine instead of embedding one (1b) is next.
   - Phase 3: xspace draws the lab from that API, with types generated from the schema in place of its protobuf stubs. xspace is a proof of concept, likely to move into something else, so it is worked on straight on its `main`, without NetGPT's rigor.
     - 3a, the types: xspace's `npm run contract` (`frontend/app/scripts/contract.mjs`) generates `src/contract/netgpt.ts` with `json-schema-to-typescript`, from this repository's schema. Reading the first output found three things:
       - **Pydantic titles every property,** with its name title-cased, and the generator named a type after each: `Device1` to `Device10`, `export type Error = string` (shadowing TypeScript's `Error`), and the `Interface` record renamed `Interface2`, since a field titled "Interface" took the name first. The schema has no property titles now (`contract._AsSent.field_title_should_be_set`); records keep theirs.

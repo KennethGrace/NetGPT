@@ -126,6 +126,15 @@ The repository's [`.mcp.json`](.mcp.json) registers the server with Claude Code 
 python -m netgpt --inventory lab/inventory.yml
 ```
 
+`netgpt-engine` (see [The API](#the-api)) serves the same tools over HTTP at `/mcp`, for a client on another machine, or several clients at once. They read the devices live, as over stdio, and `interface_traffic` is there while the engine polls, which it does for as long as it runs. Send the engine's token as a bearer token. In Claude Code, a configuration that reads it from the environment, rather than keeping it in the file:
+
+```json
+{"mcpServers": {"netgpt": {"type": "http", "url": "http://127.0.0.1:8081/mcp",
+  "headers": {"Authorization": "Bearer ${NETGPT_ENGINE_TOKEN}"}}}}
+```
+
+Each request stands on its own (stateless streamable HTTP, answered with JSON), so a client carries on across the engine's restarts. Listening on loopback, `/mcp` refuses a request that names any other host, so a web page can't reach it by rebinding its own name to 127.0.0.1. `--max-answer` sets the tools' answer limit, as it does for `netgpt-mcp`.
+
 ### Chat with a local model
 
 `netgpt-chat` builds the server in-process and runs the tool-calling loop against a model served by Ollama. Tool calls show up as they happen, and errors (such as a refused command) are always shown.
@@ -292,7 +301,7 @@ Over MCP, each tool also publishes its own output schema, from the same models.
 
 ## The API
 
-The engine's API is at `/api/v1/`, for programs: a frontend in another repository, or a script. `netgpt-engine` serves it with no model behind it, polling the counters for as long as it runs:
+The engine's API is at `/api/v1/`, for programs: a frontend in another repository, or a script. `netgpt-engine` serves it with no model behind it, polling the counters for as long as it runs, and serves the MCP tools beside it at `/mcp` ([Connect a client](#connect-a-client)):
 
 ```bash
 export NETGPT_ENGINE_TOKEN=$(python -c 'import secrets; print(secrets.token_urlsafe(24))')
