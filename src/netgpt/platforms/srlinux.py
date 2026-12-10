@@ -27,6 +27,7 @@ from netgpt.primitives import (
     OspfInterface,
     OspfNeighbor,
     PingResult,
+    QueueCounters,
     Route,
 )
 
@@ -48,6 +49,12 @@ COUNTER_PATHS = [
     "/interface[name=*]/oper-state",
     "/interface[name=*]/ethernet/port-speed",
     "/interface[name=*]/statistics",
+]
+# Each port's output queues: what each sent and dropped, and the forwarding classes it carries. Every port has 16
+# (unicast-0 to 7 and multicast-0 to 7), and there are no input queues.
+QUEUE_PATHS = [
+    "/qos/interfaces/interface[interface-id=*]/output/queues/queue[queue-name=*]/queue-statistics/aggregate-statistics",
+    "/qos/interfaces/interface[interface-id=*]/output/queues/queue[queue-name=*]/forwarding-class",
 ]
 # Every OSPF instance's interfaces, with their neighbors, and its router ID. Narrow paths, so the link-state
 # database stays on the device.
@@ -167,6 +174,10 @@ class SRLinuxPlatform(Platform):
     management_interfaces = re.compile(r"^mgmt\d+$")
     # Each ping is a CLI session on the device; past about 16 at once, a sweep gets no faster.
     sweep_width = 16
+    # A packet a queue drops is counted as one of its port's output errors too: on every port of the WAN lab's 7220
+    # IXR-D2Ls (25.10.5), out-error-packets was the sum of the queues' dropped-packets, read in one get, and
+    # out-discarded-packets was 0.
+    queue_drops_counted_in = "out_errors"
 
     def __init__(
         self,
@@ -298,8 +309,17 @@ class SRLinuxPlatform(Platform):
         return found
 
     async def interface_counters(self) -> list[InterfaceCounters]:
-        states, speeds, statistics = await self._get_states(COUNTER_PATHS)
+        return self._ports(*await self._get_states(COUNTER_PATHS))
 
+    async def queue_counters(self) -> list[QueueCounters]:
+        return self._queues(*await self._get_states(QUEUE_PATHS))
+
+    async def counters(self) -> tuple[list[InterfaceCounters], list[QueueCounters]]:
+        # One get, so a drop counted among a port's errors and in its queue is in both readings or neither.
+        states, speeds, statistics, queues, classes = await self._get_states(COUNTER_PATHS + QUEUE_PATHS)
+        return self._ports(states, speeds, statistics), self._queues(queues, classes)
+
+    def _ports(self, states: dict[str, Any], speeds: dict[str, Any], statistics: dict[str, Any]) -> list[InterfaceCounters]:
         def by_port(state: dict[str, Any]) -> dict[str, dict[str, Any]]:
             return {interface["name"]: interface for interface in as_list(state.get("interface"))}
 
@@ -328,6 +348,39 @@ class SRLinuxPlatform(Platform):
                     in_discards=count("in-discarded-packets"),
                     out_discards=count("out-discarded-packets"),
                     carrier_transitions=int(counts["carrier-transitions"]) if "carrier-transitions" in counts else None,
+                )
+            )
+        return found
+
+    def _queues(self, statistics: dict[str, Any], classes: dict[str, Any]) -> list[QueueCounters]:
+        def by_queue(state: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
+            # A wildcard get answers from the first list down: interface, then each one's output queues.
+            return {
+                (port["interface-id"], queue["queue-name"]): queue
+                for port in as_list(state.get("interface"))
+                for queue in as_list(port.get("output", {}).get("queues", {}).get("queue"))
+            }
+
+        carried = by_queue(classes)
+        found = []
+        for (port, name), queue in by_queue(statistics).items():
+            counts = queue.get("queue-statistics", {}).get("aggregate-statistics") or {}
+            if not counts:
+                continue
+
+            def count(key: str) -> int:
+                return int(counts.get(key, 0))
+
+            found.append(
+                QueueCounters(
+                    device=self.device.name,
+                    interface=port,
+                    queue=name,
+                    forwarding_classes=as_list(carried.get((port, name), {}).get("forwarding-class")),
+                    transmitted_packets=count("transmitted-packets"),
+                    transmitted_octets=count("transmitted-octets"),
+                    dropped_packets=count("dropped-packets"),
+                    dropped_octets=count("dropped-octets"),
                 )
             )
         return found

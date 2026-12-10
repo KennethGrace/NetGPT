@@ -15,8 +15,8 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 
 import pytest
 
-from netgpt.primitives import InterfaceCounters
-from netgpt.store import MemoryStore, Store, StoreError, rate
+from netgpt.primitives import InterfaceCounters, QueueCounters
+from netgpt.store import MemoryStore, QueueRate, Store, StoreError, rate
 
 TEST_STORE = os.environ.get("NETGPT_TEST_STORE")
 
@@ -88,6 +88,22 @@ def counters(
         in_packets=0, out_packets=0, in_errors=in_errors, out_errors=0, in_discards=0, out_discards=0,
         carrier_transitions=carrier_transitions,
     )
+
+
+def queue(
+    name: str, sent: int, dropped: int = 0, classes: list[str] | None = None, interface: str = "ethernet-1/1"
+) -> QueueCounters:
+    """One of leaf1's output queues, which sends 1,500-octet packets and drops 1,000-octet ones."""
+    return QueueCounters(
+        device="leaf1", interface=interface, queue=name, forwarding_classes=classes or [f"fc{name[-1]}"],
+        transmitted_packets=sent, transmitted_octets=sent * 1500, dropped_packets=dropped, dropped_octets=dropped * 1000,
+    )
+
+
+def told(rates: list[QueueRate]) -> list[tuple]:
+    """Each queue interval or rollup as (queue, start, end, sent, dropped), its times from START."""
+    return [(found.queue, found.start - START, found.end - START, found.transmitted_packets, found.dropped_packets)
+            for found in rates]
 
 
 # A megabit per second, for a minute, in octets.
@@ -206,6 +222,83 @@ async def test_a_rollup_counts_flaps_only_if_every_interval_in_it_did(make_store
     assert [found.flaps for found in await store.rates("leaf1", "ethernet-1/1", since=START, step=300)] == [None, 3]
 
 
+@pytest.mark.anyio
+async def test_each_queue_interval_is_kept_with_what_it_sent_and_dropped(make_store: MakeStore) -> None:
+    store = await make_store(3600)
+    for at, sent, dropped in ((0, 100, 0), (30, 400, 5), (60, 900, 5)):
+        await store.add_queues(START + at, [queue("unicast-0", sent, dropped), queue("unicast-6", at)])
+    assert told(await store.queue_rates("leaf1", "ethernet-1/1", since=START)) == [
+        ("unicast-0", 0, 30, 300, 5), ("unicast-6", 0, 30, 30, 0), ("unicast-0", 30, 60, 500, 0), ("unicast-6", 30, 60, 30, 0),
+    ]
+    [first, *_] = await store.queue_rates("leaf1", "ethernet-1/1", since=START)
+    assert (first.seconds, first.transmitted_octets, first.dropped_octets) == (30, 450_000, 5_000)
+    assert told(await store.queue_rates("leaf1", "ethernet-1/1", since=START + 30)) == [
+        ("unicast-0", 30, 60, 500, 0), ("unicast-6", 30, 60, 30, 0)
+    ]
+    assert await store.queue_rates("leaf1", "ethernet-1/2", since=START) == []
+
+
+@pytest.mark.anyio
+async def test_a_queue_that_carries_nothing_is_not_kept_until_it_does_and_then_its_first_packets_count(
+    make_store: MakeStore,
+) -> None:
+    store = await make_store(3600)
+    for at, sent, dropped in ((0, 0, 0), (30, 0, 0), (60, 10, 2), (90, 10, 2)):
+        await store.add_queues(START + at, [queue("unicast-3", sent, dropped), queue("multicast-0", 0)])
+    # Measured from the reading before it, when it had carried nothing; the interval after, when it carried nothing
+    # again, isn't kept.
+    assert told(await store.queue_rates("leaf1", "ethernet-1/1", since=START)) == [("unicast-3", 30, 60, 10, 2)]
+    assert await store.queues("leaf1", "ethernet-1/1") == {"unicast-3": ["fc3"]}
+
+
+@pytest.mark.anyio
+async def test_a_queue_interval_with_a_reset_or_longer_than_the_longest_is_not_measured(make_store: MakeStore) -> None:
+    store = await make_store(3600)
+    await store.add_queues(START, [queue("unicast-0", 900, 9)])
+    await store.add_queues(START + 30, [queue("unicast-0", 100, 1)])  # The device restarted.
+    await store.add_queues(START + 60, [queue("unicast-0", 400, 3)], longest=90)
+    await store.add_queues(START + 300, [queue("unicast-0", 500, 4)], longest=90)  # Four minutes unpolled.
+    assert told(await store.queue_rates("leaf1", "ethernet-1/1", since=START)) == [("unicast-0", 30, 60, 300, 2)]
+
+
+@pytest.mark.anyio
+async def test_queue_rollups_add_up_each_queues_intervals_by_the_step_they_ended_in(make_store: MakeStore) -> None:
+    store = await make_store(3600)
+    # A poll a minute from 0 to 600 seconds: unicast-0 sends 100 packets a minute and drops one in the minute to 240;
+    # unicast-6 sends 10 a minute from 360 on.
+    sent = dropped = control = 0
+    for at in range(0, 660, 60):
+        sent += 100 if at else 0
+        dropped += at == 240
+        control += 10 if at > 300 else 0
+        await store.add_queues(START + at, [queue("unicast-0", sent, dropped), queue("unicast-6", control)])
+    assert told(await store.queue_rates("leaf1", "ethernet-1/1", since=START, step=300)) == [
+        ("unicast-0", 0, 240, 400, 1), ("unicast-0", 240, 540, 500, 0), ("unicast-6", 300, 540, 40, 0),
+        ("unicast-0", 540, 600, 100, 0), ("unicast-6", 540, 600, 10, 0),
+    ]
+    hour = await store.queue_rates("leaf1", "ethernet-1/1", since=START, step=3600)
+    assert told(hour) == [("unicast-0", 0, 600, 1000, 1), ("unicast-6", 300, 600, 50, 0)]
+    # A queue's seconds are those of the intervals it carried something in.
+    assert [(found.queue, found.seconds, found.transmitted_octets) for found in hour] == [
+        ("unicast-0", 600, 1_500_000), ("unicast-6", 300, 75_000)
+    ]
+    assert told(await store.queue_rates("leaf1", "ethernet-1/1", since=START + 1, step=600)) == [
+        ("unicast-0", 540, 600, 100, 0), ("unicast-6", 540, 600, 10, 0)
+    ]
+    with pytest.raises(ValueError, match="whole number of 300 seconds"):
+        await store.queue_rates("leaf1", "ethernet-1/1", since=START, step=90)
+
+
+@pytest.mark.anyio
+async def test_each_queue_keeps_the_forwarding_classes_it_last_carried(make_store: MakeStore) -> None:
+    store = await make_store(3600)
+    await store.add_queues(START, [queue("unicast-2", 5, classes=["fc2"]), queue("unicast-6", 5, interface="ethernet-1/2")])
+    await store.add_queues(START + 30, [queue("unicast-2", 9, classes=["fc2", "fc3"])])
+    assert await store.queues("leaf1", "ethernet-1/1") == {"unicast-2": ["fc2", "fc3"]}
+    assert await store.queues("leaf1", "ethernet-1/2") == {"unicast-6": ["fc6"]}
+    assert await store.queues("leaf1", "ethernet-1/9") == {}
+
+
 def test_a_counter_that_goes_backwards_was_reset_and_that_interval_is_not_measured() -> None:
     from netgpt.store import Sample
 
@@ -225,6 +318,14 @@ async def test_samples_and_rates_older_than_the_window_are_forgotten_in_memory()
 
 
 @pytest.mark.anyio
+async def test_queue_intervals_older_than_the_window_are_forgotten_in_memory() -> None:
+    store = MemoryStore(60)
+    for at in (0, 30, 60, 90, 120):
+        await store.add_queues(at, [queue("unicast-0", at)])
+    assert [found.end for found in await store.queue_rates("leaf1", "ethernet-1/1", since=-1)] == [60, 90, 120]
+
+
+@pytest.mark.anyio
 async def test_timescaledb_drops_samples_older_than_the_window(timescale: MakeStore) -> None:
     import psycopg
 
@@ -240,7 +341,8 @@ async def test_timescaledb_drops_samples_older_than_the_window(timescale: MakeSt
         )
         assert dict(await found.fetchall()) == {
             "interface_samples": "01:00:00", "interface_rates": "01:00:00", "interface_rates_5m": "90 days",
-            "interface_rates_1h": "730 days",
+            "interface_rates_1h": "730 days", "queue_samples": "01:00:00", "queue_rates": "01:00:00",
+            "queue_rates_5m": "90 days", "queue_rates_1h": "730 days",
         }
     assert store.reach == 730 * 24 * 3600
 
@@ -260,7 +362,10 @@ async def test_timescaledb_refreshes_each_rollup_no_further_back_than_its_source
         )
         refreshes = {view: (start, end) for view, start, end in await found.fetchall()}
     # Half the hour the intervals are kept, and a third of the 90 days the 5-minute rollups are.
-    assert refreshes == {"interface_rates_5m": ("00:30:00", "00:05:00"), "interface_rates_1h": ("30 days", "01:00:00")}
+    assert refreshes == {
+        "interface_rates_5m": ("00:30:00", "00:05:00"), "interface_rates_1h": ("30 days", "01:00:00"),
+        "queue_rates_5m": ("00:30:00", "00:05:00"), "queue_rates_1h": ("30 days", "01:00:00"),
+    }
 
 
 @pytest.mark.anyio
@@ -276,6 +381,19 @@ async def test_samples_in_timescaledb_survive_a_restart(timescale: MakeStore) ->
     await after.add(START + 60, [counters("leaf1", "ethernet-1/1", 3_750_002)])
     found = await after.rates("leaf1", "ethernet-1/1", since=START + 30)
     assert [(found.start - START, found.end - START, found.in_bps) for found in found] == [(30, 60, 1e6)]
+
+
+@pytest.mark.anyio
+async def test_queues_in_timescaledb_survive_a_restart(timescale: MakeStore) -> None:
+    before = await timescale(3600)
+    await before.add_queues(START, [queue("unicast-0", 100, 1)])
+    await before.add_queues(START + 30, [queue("unicast-0", 200, 1)])
+    await before.close()
+    after = await timescale(3600)
+    assert await after.queues("leaf1", "ethernet-1/1") == {"unicast-0": ["fc0"]}
+    # The first interval after the restart starts from the queue's last sample before it.
+    await after.add_queues(START + 60, [queue("unicast-0", 350, 4)])
+    assert told(await after.queue_rates("leaf1", "ethernet-1/1", since=START + 30)) == [("unicast-0", 30, 60, 150, 3)]
 
 
 @pytest.mark.anyio
@@ -312,7 +430,7 @@ async def test_two_timescaledb_stores_opening_at_once_set_up_one_database(timesc
         )
         jobs = await found.fetchall()
     # Each table's retention policy and each rollup's refresh, once, however many stores set them.
-    assert len(jobs) == 6 and {count for *_, count in jobs} == {1}
+    assert len(jobs) == 12 and {count for *_, count in jobs} == {1}
 
 
 def test_a_store_url_with_a_password_in_it_is_refused_without_saying_the_password() -> None:

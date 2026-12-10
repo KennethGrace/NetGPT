@@ -12,11 +12,11 @@ from collections.abc import Sequence
 import pytest
 
 from netgpt.inventory import Inventory
-from netgpt.primitives import InterfaceCounters
+from netgpt.primitives import InterfaceCounters, QueueDrops
 from netgpt.statistics import ChartError, Poller, describe_chart, duration, per, speed_name, step_for
 from netgpt.store import MemoryStore, Rate, Sample, StoreError
 
-from fakes import FakePlatform
+from fakes import FakePlatform, QueuedPlatform
 
 
 class Clock:
@@ -103,6 +103,57 @@ async def test_counters_the_store_cannot_keep_are_reported_for_each_device_and_p
     assert [error.error for error in errors] == [
         "leaf1 answered, but its counters couldn't be kept: could not extend file: No space left on device"
     ]
+
+
+@pytest.mark.anyio
+async def test_a_queue_drop_counted_as_an_error_too_is_counted_once_as_the_queues(
+    inventory: Inventory, counter_reads: dict[str, int]
+) -> None:
+    clock = Clock()
+    polls = Poller(inventory, platforms={"fake": QueuedPlatform}, interval=30, store=MemoryStore(), clock=clock)
+    for _ in range(3):
+        await polls.poll()
+        clock.now += 30
+    [port], _ = await polls.traffic(["leaf1"], minutes=15)
+    # Six packets dropped from the best-effort queue in two intervals: none failed to send.
+    assert port.queue_drops == [
+        QueueDrops(queue="unicast-0", forwarding_classes=["fc0"], dropped_packets=6, transmitted_packets=1994, percent=0.3)
+    ]
+    assert (port.out_errors, port.out_discards, port.in_errors) == (0, 0, 4)
+
+
+@pytest.mark.anyio
+async def test_a_platform_that_counts_queue_drops_on_their_own_keeps_its_errors_and_one_without_queues_has_none(
+    inventory: Inventory, counter_reads: dict[str, int]
+) -> None:
+    class SeparatePlatform(QueuedPlatform):
+        queue_drops_counted_in = None
+
+    for platform, drops in ((SeparatePlatform, 6), (FakePlatform, None)):
+        FakePlatform.counter_reads.clear()
+        clock = Clock()
+        polls = Poller(inventory, platforms={"fake": platform}, interval=30, store=MemoryStore(), clock=clock)
+        for _ in range(3):
+            await polls.poll()
+            clock.now += 30
+        [port], _ = await polls.traffic(["leaf1"], minutes=15)
+        assert [drop.dropped_packets for drop in port.queue_drops] == ([drops] if drops else [])
+        assert port.out_errors == (6 if drops else 0)
+
+
+@pytest.mark.anyio
+async def test_a_long_windows_queue_drops_are_read_from_rollups(inventory: Inventory, counter_reads: dict[str, int]) -> None:
+    clock = Clock()
+    polls = Poller(inventory, platforms={"fake": QueuedPlatform}, interval=30, store=MemoryStore(7 * 86400), clock=clock)
+    # Six hours of polls, then a window of six hours, which is read in 5-minute steps.
+    for _ in range(721):
+        await polls.poll()
+        clock.now += 30
+    [port], _ = await polls.traffic(["leaf1"], minutes=6 * 60)
+    [drops] = port.queue_drops
+    # A step begins at or after the moment, so the window starts with the first whole 5 minutes in it.
+    assert drops.dropped_packets == port.minutes * 2 * 3
+    assert port.out_errors == 0
 
 
 @pytest.mark.anyio

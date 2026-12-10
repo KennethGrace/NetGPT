@@ -99,6 +99,31 @@ async def test_each_configured_port_reports_its_counters_and_speed() -> None:
 
 
 @pytest.mark.anyio
+async def test_a_poll_reads_the_ports_and_their_output_queues_in_one_call() -> None:
+    # Recorded from the WAN lab's hq-core, whose ethernet-1/1 had dropped 223 packets from its best-effort queue.
+    platform, requests = leaf1({"/interface[name=*]/oper-state": "wan/hq-core/counters.json"}, name="hq-core")
+    async with platform:
+        ports, queues = await platform.counters()
+    assert len(requests) == 1  # one call, five narrow paths
+    out_errors = {port.interface: port.out_errors for port in ports}
+    assert out_errors["ethernet-1/1"] == 223
+    # Every port with QoS state has 16 output queues, each carrying one forwarding class; management has none.
+    by_port: dict[str, dict[str, object]] = {}
+    for queue in queues:
+        by_port.setdefault(queue.interface, {})[queue.queue] = queue
+    assert sorted(by_port) == ["ethernet-1/1", "ethernet-1/10", "ethernet-1/20", "ethernet-1/3"]
+    assert {len(each) for each in by_port.values()} == {16}
+    best_effort = by_port["ethernet-1/1"]["unicast-0"]
+    assert best_effort.forwarding_classes == ["fc0"]  # type: ignore[attr-defined]
+    assert (best_effort.dropped_packets, best_effort.dropped_octets) == (223, 337622)  # type: ignore[attr-defined]
+    # SR Linux counts each queue's drops as its port's output errors too.
+    for port in ports:
+        dropped = sum(queue.dropped_packets for queue in queues if queue.interface == port.interface)
+        assert port.out_errors == dropped
+    assert SRLinuxPlatform.queue_drops_counted_in == "out_errors"
+
+
+@pytest.mark.anyio
 async def test_routes_resolve_next_hops() -> None:
     platform, _ = leaf1({"/network-instance": "route_table.json"})
     async with platform:

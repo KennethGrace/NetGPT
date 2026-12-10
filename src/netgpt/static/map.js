@@ -881,10 +881,19 @@ const netmap = (() => {
     ]
       .filter(([count]) => count > 0)
       .map(([count, name]) => `${count} ${name}${count === 1 ? "" : "s"}`);
-    if (!told.length) return;
-    const text = `${port.device} ${port.interface} counted ${told.join(", ")} in the last ${errorMinutes} minutes.`;
-    const errors = port.in_errors + port.out_errors > 0;
-    panel.append(html("p", errors ? "warned" : "kind", errors ? `⚠ ${text}` : text));
+    if (told.length) {
+      const text = `${port.device} ${port.interface} counted ${told.join(", ")} in the last ${errorMinutes} minutes.`;
+      const errors = port.in_errors + port.out_errors > 0;
+      panel.append(html("p", errors ? "warned" : "kind", errors ? `⚠ ${text}` : text));
+    }
+    // A queue's drops are discards too: packets it had no room for, which no error counts.
+    for (const drop of port.queue_drops || []) {
+      const classes = drop.forwarding_classes.length ? ` (${drop.forwarding_classes.join(", ")})` : "";
+      const packets = `${drop.dropped_packets} packet${drop.dropped_packets === 1 ? "" : "s"}`;
+      panel.append(html("p", "kind",
+        `${port.device} ${port.interface}'s queue ${drop.queue}${classes} dropped ${packets} for lack of room, ` +
+        `${drop.percent}% of its packets, in the last ${errorMinutes} minutes.`));
+    }
   }
 
   function ospfAreas() {

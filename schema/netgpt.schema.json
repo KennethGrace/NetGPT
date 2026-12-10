@@ -658,7 +658,7 @@
           "type": "integer"
         },
         "out_errors": {
-          "description": "Packets that failed to send, over the window.",
+          "description": "Packets that failed to send, over the window. Packets an output queue had no room for are in queue_drops, not here, though SR Linux counts them as output errors too.",
           "type": "integer"
         },
         "in_discards": {
@@ -680,6 +680,13 @@
           ],
           "default": null,
           "description": "How many times the link went up or down, over the window."
+        },
+        "queue_drops": {
+          "description": "Each output queue that dropped packets over the window for lack of room, and what share of its packets those were. Empty if none did, or if NetGPT doesn't read the platform's queues.",
+          "items": {
+            "$ref": "#/$defs/QueueDrops"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -700,7 +707,8 @@
         "out_errors",
         "in_discards",
         "out_discards",
-        "flaps"
+        "flaps",
+        "queue_drops"
       ],
       "title": "InterfaceTraffic",
       "type": "object"
@@ -1320,6 +1328,41 @@
         "rtt_avg_ms"
       ],
       "title": "PingResult",
+      "type": "object"
+    },
+    "QueueDrops": {
+      "description": "One output queue's drops over a window: the packets it had no room for, beside the ones it sent.",
+      "properties": {
+        "queue": {
+          "description": "The queue's name, for example unicast-0.",
+          "type": "string"
+        },
+        "forwarding_classes": {
+          "description": "The forwarding classes it carries, for example fc0.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "dropped_packets": {
+          "type": "integer"
+        },
+        "transmitted_packets": {
+          "type": "integer"
+        },
+        "percent": {
+          "description": "dropped_packets as a percent of every packet the queue was given, sent or dropped.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "queue",
+        "forwarding_classes",
+        "dropped_packets",
+        "transmitted_packets",
+        "percent"
+      ],
+      "title": "QueueDrops",
       "type": "object"
     },
     "Refusal": {

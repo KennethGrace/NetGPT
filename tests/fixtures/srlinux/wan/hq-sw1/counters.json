@@ -1,0 +1,1798 @@
+{
+ "result": [
+  {
+   "srl_nokia-interfaces:interface": [
+    {
+     "name": "ethernet-1/1",
+     "oper-state": "up"
+    },
+    {
+     "name": "ethernet-1/2",
+     "oper-state": "up"
+    },
+    {
+     "name": "ethernet-1/3",
+     "oper-state": "up"
+    },
+    {
+     "name": "ethernet-1/4",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/5",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/6",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/7",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/8",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/9",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/10",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/11",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/12",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/13",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/14",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/15",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/16",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/17",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/18",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/19",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/20",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/21",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/22",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/23",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/24",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/25",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/26",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/27",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/28",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/29",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/30",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/31",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/32",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/33",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/34",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/35",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/36",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/37",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/38",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/39",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/40",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/41",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/42",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/43",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/44",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/45",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/46",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/47",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/48",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/49",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/50",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/51",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/52",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/53",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/54",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/55",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/56",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/57",
+     "oper-state": "down"
+    },
+    {
+     "name": "ethernet-1/58",
+     "oper-state": "down"
+    },
+    {
+     "name": "mgmt0",
+     "oper-state": "up"
+    }
+   ]
+  },
+  {
+   "srl_nokia-interfaces:interface": [
+    {
+     "name": "ethernet-1/1",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/2",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/3",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/4",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/5",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/6",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/7",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/8",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/9",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/10",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/11",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/12",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/13",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/14",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/15",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/16",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/17",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/18",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/19",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/20",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/21",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/22",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/23",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/24",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/25",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/26",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/27",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/28",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/29",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/30",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/31",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/32",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/33",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/34",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/35",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/36",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/37",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/38",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/39",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/40",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/41",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/42",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/43",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/44",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/45",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/46",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/47",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/48",
+     "ethernet": {
+      "port-speed": "25G"
+     }
+    },
+    {
+     "name": "ethernet-1/49",
+     "ethernet": {
+      "port-speed": "100G"
+     }
+    },
+    {
+     "name": "ethernet-1/50",
+     "ethernet": {
+      "port-speed": "100G"
+     }
+    },
+    {
+     "name": "ethernet-1/51",
+     "ethernet": {
+      "port-speed": "100G"
+     }
+    },
+    {
+     "name": "ethernet-1/52",
+     "ethernet": {
+      "port-speed": "100G"
+     }
+    },
+    {
+     "name": "ethernet-1/53",
+     "ethernet": {
+      "port-speed": "100G"
+     }
+    },
+    {
+     "name": "ethernet-1/54",
+     "ethernet": {
+      "port-speed": "100G"
+     }
+    },
+    {
+     "name": "ethernet-1/55",
+     "ethernet": {
+      "port-speed": "100G"
+     }
+    },
+    {
+     "name": "ethernet-1/56",
+     "ethernet": {
+      "port-speed": "100G"
+     }
+    },
+    {
+     "name": "ethernet-1/57",
+     "ethernet": {
+      "port-speed": "10G"
+     }
+    },
+    {
+     "name": "ethernet-1/58",
+     "ethernet": {
+      "port-speed": "10G"
+     }
+    },
+    {
+     "name": "mgmt0",
+     "ethernet": {
+      "port-speed": "1G"
+     }
+    }
+   ]
+  },
+  {
+   "srl_nokia-interfaces:interface": [
+    {
+     "name": "ethernet-1/1",
+     "statistics": {
+      "in-packets": "45132152",
+      "in-octets": "2991382851",
+      "in-unicast-packets": "45052092",
+      "in-broadcast-packets": "19",
+      "in-multicast-packets": "79993",
+      "in-discarded-packets": "0",
+      "in-error-packets": "48",
+      "in-fcs-error-packets": "0",
+      "out-packets": "81959040",
+      "out-octets": "122759962515",
+      "out-mirror-octets": "0",
+      "out-unicast-packets": "81878392",
+      "out-broadcast-packets": "9",
+      "out-multicast-packets": "80639",
+      "out-discarded-packets": "0",
+      "out-error-packets": "0",
+      "out-mirror-packets": "0",
+      "carrier-transitions": "0"
+     }
+    },
+    {
+     "name": "ethernet-1/2",
+     "statistics": {
+      "in-packets": "81928650",
+      "in-octets": "122417597795",
+      "in-unicast-packets": "81875160",
+      "in-broadcast-packets": "5",
+      "in-multicast-packets": "645",
+      "in-discarded-packets": "52731",
+      "in-error-packets": "109",
+      "in-fcs-error-packets": "0",
+      "out-packets": "45129522",
+      "out-octets": "3170229276",
+      "out-mirror-octets": "0",
+      "out-unicast-packets": "45048861",
+      "out-broadcast-packets": "23",
+      "out-multicast-packets": "80638",
+      "out-discarded-packets": "0",
+      "out-error-packets": "0",
+      "out-mirror-packets": "0",
+      "carrier-transitions": "0"
+     }
+    },
+    {
+     "name": "ethernet-1/3",
+     "statistics": {
+      "in-packets": "3882",
+      "in-octets": "330998",
+      "in-unicast-packets": "3232",
+      "in-broadcast-packets": "4",
+      "in-multicast-packets": "646",
+      "in-discarded-packets": "0",
+      "in-error-packets": "0",
+      "in-fcs-error-packets": "0",
+      "out-packets": "83892",
+      "out-octets": "15074593",
+      "out-mirror-octets": "0",
+      "out-unicast-packets": "3231",
+      "out-broadcast-packets": "24",
+      "out-multicast-packets": "80637",
+      "out-discarded-packets": "0",
+      "out-error-packets": "0",
+      "out-mirror-packets": "0",
+      "carrier-transitions": "0"
+     }
+    },
+    {
+     "name": "ethernet-1/4",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/5",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/6",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/7",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/8",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/9",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/10",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/11",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/12",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/13",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/14",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/15",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/16",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/17",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/18",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/19",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/20",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/21",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/22",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/23",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/24",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/25",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/26",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/27",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/28",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/29",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/30",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/31",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/32",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/33",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/34",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/35",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/36",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/37",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/38",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/39",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/40",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/41",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/42",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/43",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/44",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/45",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/46",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/47",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/48",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/49",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/50",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/51",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/52",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/53",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/54",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/55",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/56",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/57",
+     "statistics": {}
+    },
+    {
+     "name": "ethernet-1/58",
+     "statistics": {}
+    },
+    {
+     "name": "mgmt0",
+     "statistics": {
+      "in-packets": "3548595",
+      "in-octets": "267893387",
+      "in-unicast-packets": "74240",
+      "in-broadcast-packets": "3073662",
+      "in-multicast-packets": "400690",
+      "in-discarded-packets": "0",
+      "in-error-packets": "3",
+      "in-fcs-error-packets": "0",
+      "out-packets": "153985",
+      "out-octets": "36921079",
+      "out-mirror-octets": "0",
+      "out-unicast-packets": "73971",
+      "out-broadcast-packets": "6",
+      "out-multicast-packets": "80008",
+      "out-discarded-packets": "0",
+      "out-error-packets": "0",
+      "out-mirror-packets": "0",
+      "carrier-transitions": "1"
+     }
+    }
+   ]
+  },
+  {
+   "interface": [
+    {
+     "interface-id": "ethernet-1/1",
+     "output": {
+      "queues": {
+       "queue": [
+        {
+         "queue-name": "multicast-0",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "1300",
+           "transmitted-octets": "90910",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "multicast-1",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "multicast-2",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "multicast-3",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "multicast-4",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "79348",
+           "transmitted-octets": "14361988",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "multicast-5",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "multicast-6",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "multicast-7",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "unicast-0",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "81878392",
+           "transmitted-octets": "122417673457",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "unicast-1",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "unicast-2",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "unicast-3",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "unicast-4",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "unicast-5",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "unicast-6",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "unicast-7",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "interface-id": "ethernet-1/2",
+     "output": {
+      "queues": {
+       "queue": [
+        {
+         "queue-name": "multicast-0",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "1314",
+           "transmitted-octets": "91750",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "multicast-1",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "multicast-2",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "multicast-3",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "multicast-4",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "79347",
+           "transmitted-octets": "14361807",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "multicast-5",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "multicast-6",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "multicast-7",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "unicast-0",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "45048861",
+           "transmitted-octets": "2975257631",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "unicast-1",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "unicast-2",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "unicast-3",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "unicast-4",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "unicast-5",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "unicast-6",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "unicast-7",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "interface-id": "ethernet-1/3",
+     "output": {
+      "queues": {
+       "queue": [
+        {
+         "queue-name": "multicast-0",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "1314",
+           "transmitted-octets": "91740",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "multicast-1",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "multicast-2",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "multicast-3",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "multicast-4",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "79347",
+           "transmitted-octets": "14361807",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "multicast-5",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "multicast-6",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "multicast-7",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "unicast-0",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "3231",
+           "transmitted-octets": "285478",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "unicast-1",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "unicast-2",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "unicast-3",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "unicast-4",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "unicast-5",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "unicast-6",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        },
+        {
+         "queue-name": "unicast-7",
+         "queue-statistics": {
+          "aggregate-statistics": {
+           "transmitted-packets": "0",
+           "transmitted-octets": "0",
+           "dropped-packets": "0",
+           "dropped-octets": "0"
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "interface": [
+    {
+     "interface-id": "ethernet-1/1",
+     "output": {
+      "queues": {
+       "queue": [
+        {
+         "queue-name": "multicast-0",
+         "forwarding-class": [
+          "fc0"
+         ]
+        },
+        {
+         "queue-name": "multicast-1",
+         "forwarding-class": [
+          "fc1"
+         ]
+        },
+        {
+         "queue-name": "multicast-2",
+         "forwarding-class": [
+          "fc2"
+         ]
+        },
+        {
+         "queue-name": "multicast-3",
+         "forwarding-class": [
+          "fc3"
+         ]
+        },
+        {
+         "queue-name": "multicast-4",
+         "forwarding-class": [
+          "fc4"
+         ]
+        },
+        {
+         "queue-name": "multicast-5",
+         "forwarding-class": [
+          "fc5"
+         ]
+        },
+        {
+         "queue-name": "multicast-6",
+         "forwarding-class": [
+          "fc6"
+         ]
+        },
+        {
+         "queue-name": "multicast-7",
+         "forwarding-class": [
+          "fc7"
+         ]
+        },
+        {
+         "queue-name": "unicast-0",
+         "forwarding-class": [
+          "fc0"
+         ]
+        },
+        {
+         "queue-name": "unicast-1",
+         "forwarding-class": [
+          "fc1"
+         ]
+        },
+        {
+         "queue-name": "unicast-2",
+         "forwarding-class": [
+          "fc2"
+         ]
+        },
+        {
+         "queue-name": "unicast-3",
+         "forwarding-class": [
+          "fc3"
+         ]
+        },
+        {
+         "queue-name": "unicast-4",
+         "forwarding-class": [
+          "fc4"
+         ]
+        },
+        {
+         "queue-name": "unicast-5",
+         "forwarding-class": [
+          "fc5"
+         ]
+        },
+        {
+         "queue-name": "unicast-6",
+         "forwarding-class": [
+          "fc6"
+         ]
+        },
+        {
+         "queue-name": "unicast-7",
+         "forwarding-class": [
+          "fc7"
+         ]
+        }
+       ]
+      }
+     }
+    },
+    {
+     "interface-id": "ethernet-1/2",
+     "output": {
+      "queues": {
+       "queue": [
+        {
+         "queue-name": "multicast-0",
+         "forwarding-class": [
+          "fc0"
+         ]
+        },
+        {
+         "queue-name": "multicast-1",
+         "forwarding-class": [
+          "fc1"
+         ]
+        },
+        {
+         "queue-name": "multicast-2",
+         "forwarding-class": [
+          "fc2"
+         ]
+        },
+        {
+         "queue-name": "multicast-3",
+         "forwarding-class": [
+          "fc3"
+         ]
+        },
+        {
+         "queue-name": "multicast-4",
+         "forwarding-class": [
+          "fc4"
+         ]
+        },
+        {
+         "queue-name": "multicast-5",
+         "forwarding-class": [
+          "fc5"
+         ]
+        },
+        {
+         "queue-name": "multicast-6",
+         "forwarding-class": [
+          "fc6"
+         ]
+        },
+        {
+         "queue-name": "multicast-7",
+         "forwarding-class": [
+          "fc7"
+         ]
+        },
+        {
+         "queue-name": "unicast-0",
+         "forwarding-class": [
+          "fc0"
+         ]
+        },
+        {
+         "queue-name": "unicast-1",
+         "forwarding-class": [
+          "fc1"
+         ]
+        },
+        {
+         "queue-name": "unicast-2",
+         "forwarding-class": [
+          "fc2"
+         ]
+        },
+        {
+         "queue-name": "unicast-3",
+         "forwarding-class": [
+          "fc3"
+         ]
+        },
+        {
+         "queue-name": "unicast-4",
+         "forwarding-class": [
+          "fc4"
+         ]
+        },
+        {
+         "queue-name": "unicast-5",
+         "forwarding-class": [
+          "fc5"
+         ]
+        },
+        {
+         "queue-name": "unicast-6",
+         "forwarding-class": [
+          "fc6"
+         ]
+        },
+        {
+         "queue-name": "unicast-7",
+         "forwarding-class": [
+          "fc7"
+         ]
+        }
+       ]
+      }
+     }
+    },
+    {
+     "interface-id": "ethernet-1/3",
+     "output": {
+      "queues": {
+       "queue": [
+        {
+         "queue-name": "multicast-0",
+         "forwarding-class": [
+          "fc0"
+         ]
+        },
+        {
+         "queue-name": "multicast-1",
+         "forwarding-class": [
+          "fc1"
+         ]
+        },
+        {
+         "queue-name": "multicast-2",
+         "forwarding-class": [
+          "fc2"
+         ]
+        },
+        {
+         "queue-name": "multicast-3",
+         "forwarding-class": [
+          "fc3"
+         ]
+        },
+        {
+         "queue-name": "multicast-4",
+         "forwarding-class": [
+          "fc4"
+         ]
+        },
+        {
+         "queue-name": "multicast-5",
+         "forwarding-class": [
+          "fc5"
+         ]
+        },
+        {
+         "queue-name": "multicast-6",
+         "forwarding-class": [
+          "fc6"
+         ]
+        },
+        {
+         "queue-name": "multicast-7",
+         "forwarding-class": [
+          "fc7"
+         ]
+        },
+        {
+         "queue-name": "unicast-0",
+         "forwarding-class": [
+          "fc0"
+         ]
+        },
+        {
+         "queue-name": "unicast-1",
+         "forwarding-class": [
+          "fc1"
+         ]
+        },
+        {
+         "queue-name": "unicast-2",
+         "forwarding-class": [
+          "fc2"
+         ]
+        },
+        {
+         "queue-name": "unicast-3",
+         "forwarding-class": [
+          "fc3"
+         ]
+        },
+        {
+         "queue-name": "unicast-4",
+         "forwarding-class": [
+          "fc4"
+         ]
+        },
+        {
+         "queue-name": "unicast-5",
+         "forwarding-class": [
+          "fc5"
+         ]
+        },
+        {
+         "queue-name": "unicast-6",
+         "forwarding-class": [
+          "fc6"
+         ]
+        },
+        {
+         "queue-name": "unicast-7",
+         "forwarding-class": [
+          "fc7"
+         ]
+        }
+       ]
+      }
+     }
+    }
+   ]
+  }
+ ],
+ "id": 1,
+ "jsonrpc": "2.0"
+}

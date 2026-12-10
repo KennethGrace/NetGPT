@@ -76,8 +76,9 @@ cover; it accepts only read-only commands and says why when it refuses one.
 
 STATISTICS_INSTRUCTIONS = """\
 interface_traffic reads the interface counters NetGPT polls every {interval:g} seconds: how much each port
-sends and receives, now, on average, and at its busiest, how busy it is as a share of its speed, and the
-errors, discards, and link flaps counted, over a window that reaches back as far as {reach}.
+sends and receives, now, on average, and at its busiest, how busy it is as a share of its speed, the
+errors, discards, and link flaps counted, and which output queues dropped packets for lack of room, over a
+window that reaches back as far as {reach}.
 """
 
 DISPLAY_INSTRUCTIONS = """\
@@ -457,10 +458,12 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
             description=(
                 "Return each port's traffic and errors over the last minutes, from the interface counters NetGPT polls "
                 f"every {statistics.interval:g} seconds: megabits per second in and out between the latest two polls, the "
-                "same as a percent of the port's speed, the average over the window, the busiest interval's rates, and "
-                "the errors, discards, and link flaps counted. Use it to find busy or saturated links, and links that "
-                f"drop or damage packets. It looks back as far as {duration(statistics.reach)}. One call covers every "
-                "device; name devices only to leave the others out."
+                "same as a percent of the port's speed, the average over the window, the busiest interval's rates, "
+                "the errors, discards, and link flaps counted, and each output queue that dropped packets for lack of "
+                "room (queue_drops: which queue and forwarding class, and what share of its packets). Use it to find "
+                "busy or saturated links, links that drop or damage packets, and congested queues. It looks back as "
+                f"far as {duration(statistics.reach)}. One call covers every device; name devices only to leave the "
+                "others out."
             ),
         )
         async def interface_traffic(

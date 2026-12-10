@@ -113,6 +113,33 @@ class InterfaceCounters(BaseModel):
     carrier_transitions: int | None = Field(None, description="How many times the link has gone up or down.")
 
 
+class QueueCounters(BaseModel):
+    """
+    One output queue's counters on one port, as the device reported them at one moment.
+    A port sends from several queues, each carrying one or more forwarding classes, and
+    a queue with no room for a packet drops it. Like a port's counters, they only grow.
+    """
+
+    device: str
+    interface: str
+    queue: str = Field(description="The queue's name, for example unicast-0.")
+    forwarding_classes: list[str] = Field(default_factory=list, description="The forwarding classes it carries, for example fc0.")
+    transmitted_packets: int
+    transmitted_octets: int
+    dropped_packets: int
+    dropped_octets: int
+
+
+class QueueDrops(BaseModel):
+    """One output queue's drops over a window: the packets it had no room for, beside the ones it sent."""
+
+    queue: str = Field(description="The queue's name, for example unicast-0.")
+    forwarding_classes: list[str] = Field(description="The forwarding classes it carries, for example fc0.")
+    dropped_packets: int
+    transmitted_packets: int
+    percent: float = Field(description="dropped_packets as a percent of every packet the queue was given, sent or dropped.")
+
+
 class InterfaceTraffic(BaseModel):
     """
     One port's traffic and errors over the last minutes, worked out from the counters
@@ -133,10 +160,18 @@ class InterfaceTraffic(BaseModel):
     peak_in_mbps: float = Field(description="The highest in_mbps between any two polls in the window.")
     peak_out_mbps: float = Field(description="The highest out_mbps between any two polls in the window.")
     in_errors: int = Field(description="Packets received with errors, over the window.")
-    out_errors: int = Field(description="Packets that failed to send, over the window.")
+    out_errors: int = Field(
+        description="Packets that failed to send, over the window. Packets an output queue had no room for are in "
+        "queue_drops, not here, though SR Linux counts them as output errors too."
+    )
     in_discards: int = Field(description="Received packets dropped without an error, for example for lack of buffer, over the window.")
     out_discards: int = Field(description="Packets dropped instead of sent, over the window.")
     flaps: int | None = Field(None, description="How many times the link went up or down, over the window.")
+    queue_drops: list[QueueDrops] = Field(
+        default_factory=list,
+        description="Each output queue that dropped packets over the window for lack of room, and what share of its "
+        "packets those were. Empty if none did, or if NetGPT doesn't read the platform's queues.",
+    )
 
 
 # Ethernet: layer 2 forwarding.

@@ -12,6 +12,11 @@ each interval's rate. A rollup combines the intervals that end in a step of time
 (5 minutes, an hour, a day) into one average, with the busiest interval's rate beside
 it, so a long window is read without reading every poll. TimescaleDB keeps 5-minute
 and hourly rollups for months and years after the polls themselves are gone.
+
+Each port's output queues are kept the same way, beside it: their counters, what each
+sent and dropped in each interval, and the rollups of those. A queue that has never
+carried anything isn't kept (SR Linux has 16 a port, and most are never used), nor is
+an interval in which a queue carried nothing.
 """
 
 from __future__ import annotations
@@ -19,12 +24,12 @@ from __future__ import annotations
 import math
 from abc import ABC, abstractmethod
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, TypeVar
 
-from netgpt.primitives import InterfaceCounters
+from netgpt.primitives import InterfaceCounters, QueueCounters
 
 DAY = 24 * 3600.0
 # How much history MemoryStore keeps, in seconds: an hour of samples at the default interval is 120 per port.
@@ -45,6 +50,8 @@ COUNTERS = (
 )
 # The counters a rate is the difference of. Any of them going backwards means a reset.
 COUNTED = ("in_octets", "out_octets", "in_errors", "out_errors", "in_discards", "out_discards")
+# An output queue's counters, in QueueCounters' order, as each queue sample's columns and each queue rate's counts.
+QUEUE_COUNTERS = ("transmitted_packets", "transmitted_octets", "dropped_packets", "dropped_octets")
 
 
 # The --store option, for netgpt-mcp and netgpt-chat.
@@ -91,14 +98,53 @@ class Rate:
     speed_bps: int | None
 
 
+@dataclass(frozen=True)
+class QueueSample:
+    """One output queue's counters, and when they arrived (seconds since the epoch)."""
+
+    at: float
+    counters: QueueCounters
+
+
+@dataclass(frozen=True)
+class QueueRate:
+    """
+    What one output queue sent and dropped over a stretch of time: one interval between
+    two polls, or a rollup of every interval that ended in a step. Every figure is a
+    count over the stretch.
+    """
+
+    device: str
+    interface: str
+    queue: str
+    start: float
+    end: float
+    seconds: float
+    transmitted_packets: int
+    transmitted_octets: int
+    dropped_packets: int
+    dropped_octets: int
+
+
+def differences(earlier: Any, later: Any, names: Sequence[str]) -> dict[str, int] | None:
+    """How much each named counter grew from one reading to a later one, or None if any went backwards: a reset."""
+    found = {name: getattr(later, name) - getattr(earlier, name) for name in names}
+    return None if any(delta < 0 for delta in found.values()) else found
+
+
+def measurable(seconds: float, longest: float | None) -> bool:
+    """Whether two readings this far apart are an interval to measure: in order, and no gap of missed polls."""
+    return seconds > 0 and (longest is None or seconds <= longest)
+
+
 def rate(earlier: Sample, later: Sample, longest: float | None = None) -> Rate | None:
     """
     The traffic between two samples of one port, or None if a counter was reset in
     between, or if they are more than longest seconds apart.
     """
     seconds = later.at - earlier.at
-    deltas = {name: getattr(later.counters, name) - getattr(earlier.counters, name) for name in COUNTED}
-    if seconds <= 0 or (longest is not None and seconds > longest) or any(delta < 0 for delta in deltas.values()):
+    deltas = differences(earlier.counters, later.counters, COUNTED)
+    if deltas is None or not measurable(seconds, longest):
         return None
     flaps = None
     if later.counters.carrier_transitions is not None and earlier.counters.carrier_transitions is not None:
@@ -145,24 +191,63 @@ def combine(rates: Sequence[Rate]) -> Rate:
     )
 
 
+def queue_rate(earlier: QueueSample, later: QueueSample, longest: float | None = None) -> QueueRate | None:
+    """
+    What one queue sent and dropped between two samples, or None if a counter was
+    reset in between, or if they are more than longest seconds apart.
+    """
+    seconds = later.at - earlier.at
+    deltas = differences(earlier.counters, later.counters, QUEUE_COUNTERS)
+    if deltas is None or not measurable(seconds, longest):
+        return None
+    queue = later.counters
+    return QueueRate(device=queue.device, interface=queue.interface, queue=queue.queue, start=earlier.at, end=later.at,
+                     seconds=seconds, **deltas)
+
+
+def combine_queues(rates: Sequence[QueueRate]) -> QueueRate:
+    """Several stretches of one queue's traffic as one: every count summed."""
+    first = rates[0]
+    counts = {name: sum(getattr(found, name) for found in rates) for name in QUEUE_COUNTERS}
+    return QueueRate(
+        device=first.device, interface=first.interface, queue=first.queue, start=min(found.start for found in rates),
+        end=max(found.end for found in rates), seconds=sum(found.seconds for found in rates), **counts,
+    )
+
+
 def first_step(since: float, step: int) -> float:
     """Where the first whole step after a moment begins, counting steps from the epoch."""
     return math.ceil(since / step) * step
 
 
-def roll_up(rates: Sequence[Rate], step: int, since: float) -> list[Rate]:
+Stretch = TypeVar("Stretch", Rate, QueueRate)
+
+
+def roll_up(
+    rates: Sequence[Stretch], step: int, since: float, merge: Callable[[Sequence[Stretch]], Stretch] = combine
+) -> list[Stretch]:
     """
-    One port's intervals combined by the step each ended in, for the steps that begin
-    at or after a moment, oldest first. Steps are counted from the epoch, as
-    TimescaleDB's time_bucket counts them.
+    One port's (or one queue's) intervals combined by the step each ended in, for the
+    steps that begin at or after a moment, oldest first. Steps are counted from the
+    epoch, as TimescaleDB's time_bucket counts them.
     """
     begin = first_step(since, step)
-    steps: dict[float, list[Rate]] = {}
+    steps: dict[float, list[Stretch]] = {}
     for found in rates:
         bucket = math.floor(found.end / step) * step
         if bucket >= begin:
             steps.setdefault(bucket, []).append(found)
-    return [combine(steps[bucket]) for bucket in sorted(steps)]
+    return [merge(steps[bucket]) for bucket in sorted(steps)]
+
+
+def in_order(rates: list[QueueRate]) -> list[QueueRate]:
+    """A port's queue rates as every store gives them back: oldest first, then by queue."""
+    return sorted(rates, key=lambda found: (found.end, found.queue))
+
+
+def carried(counts: QueueCounters | QueueRate) -> bool:
+    """Whether a queue's counters, or an interval of them, have anything in them."""
+    return any(getattr(counts, name) for name in QUEUE_COUNTERS)
 
 
 def check_step(step: int | None) -> None:
@@ -181,8 +266,9 @@ class Store(ABC):
 
     def __init__(self, window: float) -> None:
         self.window = window
-        # Each port's latest sample, which the next one's interval starts from.
+        # Each port's latest sample, which the next one's interval starts from, and each output queue's.
         self._latest: dict[tuple[str, str], Sample] = {}
+        self._latest_queues: dict[tuple[str, str, str], QueueSample] = {}
 
     @property
     def reach(self) -> float:
@@ -214,13 +300,47 @@ class Store(ABC):
             if key not in self._latest or self._latest[key].at <= sample.at:
                 self._latest[key] = sample
 
+    async def add_queues(self, at: float, readings: Sequence[QueueCounters], longest: float | None = None) -> None:
+        """
+        Keep one poll's output queue readings, which arrived at a moment, and what each
+        queue sent and dropped since its previous reading, as add() does for ports. A
+        queue that has carried nothing isn't kept, nor is an interval it carried nothing
+        in; its reading is still the start of its next interval, so the first packets
+        it carries are counted.
+        """
+        keys = [(reading.device, reading.interface, reading.queue) for reading in readings]
+        if missing := [key for key in keys if key not in self._latest_queues]:
+            self._latest_queues.update(await self._recall_queues(missing, at))
+        samples = [QueueSample(at, reading) for reading in readings]
+        rates = [
+            queue_rate(self._latest_queues[key], sample, longest) if key in self._latest_queues else None
+            for key, sample in zip(keys, samples)
+        ]
+        await self._keep_queues(
+            [sample for sample in samples if carried(sample.counters)],
+            [found for found in rates if found is not None and carried(found)],
+        )
+        for key, sample in zip(keys, samples):
+            if key not in self._latest_queues or self._latest_queues[key].at <= sample.at:
+                self._latest_queues[key] = sample
+
     async def _recall(self, ports: Sequence[tuple[str, str]], before: float) -> dict[tuple[str, str], Sample]:
         """Each port's latest sample kept before a moment, for ports this store hasn't had a sample of since it opened."""
+        return {}
+
+    async def _recall_queues(
+        self, queues: Sequence[tuple[str, str, str]], before: float
+    ) -> dict[tuple[str, str, str], QueueSample]:
+        """Each queue's latest sample kept before a moment, for queues this store hasn't had a sample of since it opened."""
         return {}
 
     @abstractmethod
     async def _keep(self, samples: Sequence[Sample], rates: Sequence[Rate | None]) -> None:
         """Keep one poll's samples, and beside each the rate over the interval it ends (None when it wasn't measured)."""
+
+    @abstractmethod
+    async def _keep_queues(self, samples: Sequence[QueueSample], rates: Sequence[QueueRate]) -> None:
+        """Keep one poll's queue samples that have carried something, and the intervals in which a queue did."""
 
     @abstractmethod
     async def ports(self) -> list[tuple[str, str]]:
@@ -243,6 +363,18 @@ class Store(ABC):
         that begin at or after the moment.
         """
 
+    @abstractmethod
+    async def queue_rates(self, device: str, port: str, since: float, step: int | None = None) -> list[QueueRate]:
+        """
+        What each of one port's output queues sent and dropped from a moment on, as
+        rates() reads a port: each interval a queue carried something in, or those
+        rolled up by step, oldest first and then by queue.
+        """
+
+    @abstractmethod
+    async def queues(self, device: str, port: str) -> dict[str, list[str]]:
+        """Each of one port's output queues that has carried something, and the forwarding classes it last carried."""
+
 
 class MemoryStore(Store):
     """The last window seconds of samples and rates, in this process. Nothing survives a restart."""
@@ -251,6 +383,9 @@ class MemoryStore(Store):
         super().__init__(window)
         self._samples: dict[tuple[str, str], deque[Sample]] = {}
         self._rates: dict[tuple[str, str], deque[Rate]] = {}
+        # Each port's queue intervals, every queue's together, and each queue's forwarding classes.
+        self._queue_rates: dict[tuple[str, str], deque[QueueRate]] = {}
+        self._classes: dict[tuple[str, str], dict[str, list[str]]] = {}
 
     async def _keep(self, samples: Sequence[Sample], rates: Sequence[Rate | None]) -> None:
         for sample, found in zip(samples, rates):
@@ -264,6 +399,18 @@ class MemoryStore(Store):
                 intervals.append(found)
             while intervals and intervals[0].end < sample.at - self.window:
                 intervals.popleft()
+
+    async def _keep_queues(self, samples: Sequence[QueueSample], rates: Sequence[QueueRate]) -> None:
+        for sample in samples:
+            queue = sample.counters
+            self._classes.setdefault((queue.device, queue.interface), {})[queue.queue] = queue.forwarding_classes
+        for found in rates:
+            self._queue_rates.setdefault((found.device, found.interface), deque()).append(found)
+        if samples:
+            oldest = samples[0].at - self.window
+            for intervals in self._queue_rates.values():
+                while intervals and intervals[0].end < oldest:
+                    intervals.popleft()
 
     async def ports(self) -> list[tuple[str, str]]:
         return list(self._samples)
@@ -279,6 +426,19 @@ class MemoryStore(Store):
         if step is None:
             return [found for found in intervals if found.end > since]
         return roll_up(intervals, step, since)
+
+    async def queue_rates(self, device: str, port: str, since: float, step: int | None = None) -> list[QueueRate]:
+        check_step(step)
+        intervals = list(self._queue_rates.get((device, port), ()))
+        if step is None:
+            return in_order([found for found in intervals if found.end > since])
+        by_queue: dict[str, list[QueueRate]] = {}
+        for found in intervals:
+            by_queue.setdefault(found.queue, []).append(found)
+        return in_order([rolled for each in by_queue.values() for rolled in roll_up(each, step, since, combine_queues)])
+
+    async def queues(self, device: str, port: str) -> dict[str, list[str]]:
+        return dict(self._classes.get((device, port), {}))
 
 
 def timestamp(seconds: float) -> datetime:
@@ -308,6 +468,17 @@ OF_ROLLUPS = ROLLUP_COLUMNS.format(
 ROLLUP_VIEWS = {
     300: ("interface_rates_5m", "interface_rates", OF_INTERVALS, "at"),
     3600: ("interface_rates_1h", "interface_rates_5m", OF_ROLLUPS, "bucket"),
+}
+# A queue's rollups are sums, of its intervals or of a shorter rollup alike.
+QUEUE_ROLLUP_COLUMNS = (
+    "min(start) AS start, max(at) AS at, sum({seconds}) AS seconds, "
+    + ", ".join(f"sum({name}) AS {name}" for name in QUEUE_COUNTERS)
+)
+QUEUE_OF_INTERVALS = QUEUE_ROLLUP_COLUMNS.format(seconds="extract(epoch FROM at - start)")
+QUEUE_OF_ROLLUPS = QUEUE_ROLLUP_COLUMNS.format(seconds="seconds")
+QUEUE_ROLLUP_VIEWS = {
+    300: ("queue_rates_5m", "queue_rates", QUEUE_OF_INTERVALS, "at"),
+    3600: ("queue_rates_1h", "queue_rates_5m", QUEUE_OF_ROLLUPS, "bucket"),
 }
 
 
@@ -398,28 +569,58 @@ class TimescaleStore(Store):
             "CREATE TABLE IF NOT EXISTS interface_ports (device text NOT NULL, interface text NOT NULL, "
             "last_at timestamptz NOT NULL, PRIMARY KEY (device, interface))"
         )
+        # Each output queue that has carried something, beside its port: its counters, and what it sent and dropped
+        # in each interval it carried something in.
+        queue_columns = ", ".join(f"{name} numeric(20) NOT NULL" for name in QUEUE_COUNTERS)
+        await connection.execute(
+            "CREATE TABLE IF NOT EXISTS queue_samples (at timestamptz NOT NULL, device text NOT NULL, "
+            f"interface text NOT NULL, queue text NOT NULL, {queue_columns})"
+        )
+        await connection.execute(
+            "SELECT create_hypertable('queue_samples', by_range('at', INTERVAL '1 day'), if_not_exists => TRUE)"
+        )
+        await connection.execute(
+            "CREATE INDEX IF NOT EXISTS queue_samples_queue ON queue_samples (device, interface, queue, at DESC)"
+        )
+        counts = ", ".join(f"{name} bigint NOT NULL" for name in QUEUE_COUNTERS)
+        await connection.execute(
+            "CREATE TABLE IF NOT EXISTS queue_rates (start timestamptz NOT NULL, at timestamptz NOT NULL, "
+            f"device text NOT NULL, interface text NOT NULL, queue text NOT NULL, {counts})"
+        )
+        await connection.execute(
+            "SELECT create_hypertable('queue_rates', by_range('at', INTERVAL '1 day'), if_not_exists => TRUE)"
+        )
+        await connection.execute("CREATE INDEX IF NOT EXISTS queue_rates_port ON queue_rates (device, interface, at DESC)")
+        # Each queue's forwarding classes, as last read.
+        await connection.execute(
+            "CREATE TABLE IF NOT EXISTS interface_queues (device text NOT NULL, interface text NOT NULL, "
+            "queue text NOT NULL, forwarding_classes text[] NOT NULL, last_at timestamptz NOT NULL, "
+            "PRIMARY KEY (device, interface, queue))"
+        )
         # The rollups are continuous aggregates, read in real time: what TimescaleDB hasn't stored yet, it works out
         # from the source when asked.
-        for step, (view, source, rolled, time) in ROLLUP_VIEWS.items():
+        views = [(step, *view, "device, interface") for step, view in ROLLUP_VIEWS.items()]
+        views += [(step, *view, "device, interface, queue") for step, view in QUEUE_ROLLUP_VIEWS.items()]
+        for step, view, source, rolled, time, keys in views:
             bucket = f"time_bucket(INTERVAL '{step} seconds', {time})"
             await connection.execute(
                 f"CREATE MATERIALIZED VIEW IF NOT EXISTS {view} WITH (timescaledb.continuous, "
-                f"timescaledb.materialized_only = false) AS SELECT {bucket} AS bucket, device, interface, {rolled} "
-                f"FROM {source} GROUP BY {bucket}, device, interface WITH NO DATA"
+                f"timescaledb.materialized_only = false) AS SELECT {bucket} AS bucket, {keys}, {rolled} "
+                f"FROM {source} GROUP BY {bucket}, {keys} WITH NO DATA"
             )
         # Each step's rollup is stored once the step is over. A refresh works out what is new since the last one,
         # back as far as its start offset: far, so a pause in refreshing leaves no step unstored, but not past what
         # the source keeps, or it would empty steps whose intervals are gone.
         refresh = {300: timedelta(seconds=self.window / 2), 3600: timedelta(seconds=ROLLUPS[300] / 3)}
-        for step, (view, *_) in ROLLUP_VIEWS.items():
+        for step, view, *_ in views:
             await connection.execute(f"SELECT remove_continuous_aggregate_policy('{view}', if_exists => TRUE)")
             await connection.execute(
                 f"SELECT add_continuous_aggregate_policy('{view}', start_offset => %s, end_offset => %s, "
                 "schedule_interval => %s)",
                 (refresh[step], timedelta(seconds=step), timedelta(seconds=step)),
             )
-        keeps = {"interface_samples": self.window, "interface_rates": self.window}
-        keeps.update({ROLLUP_VIEWS[step][0]: seconds for step, seconds in ROLLUPS.items()})
+        keeps = {table: self.window for table in ("interface_samples", "interface_rates", "queue_samples", "queue_rates")}
+        keeps.update({view: ROLLUPS[step] for step, view, *_ in views})
         for table, seconds in keeps.items():
             await connection.execute(f"SELECT remove_retention_policy('{table}', if_exists => TRUE)")
             await connection.execute(f"SELECT add_retention_policy('{table}', %s)", (timedelta(seconds=seconds),))
@@ -450,6 +651,62 @@ class TimescaleStore(Store):
         except Error as error:
             raise StoreError(f"Couldn't read the latest samples before {before:.0f}: {error}") from None
         return {(device, interface): self._sample(device, interface, row) for device, interface, *row in rows}
+
+    async def _recall_queues(
+        self, queues: Sequence[tuple[str, str, str]], before: float
+    ) -> dict[tuple[str, str, str], QueueSample]:
+        from psycopg import Error
+
+        columns = ", ".join(f"s.{name}" for name in QUEUE_COUNTERS)
+        query = (
+            f"SELECT q.device, q.interface, q.queue, s.at, {columns} "
+            "FROM unnest(%s::text[], %s::text[], %s::text[]) AS q(device, interface, queue) "
+            "CROSS JOIN LATERAL (SELECT * FROM queue_samples WHERE device = q.device AND interface = q.interface "
+            "AND queue = q.queue AND at < %s ORDER BY at DESC LIMIT 1) s"
+        )
+        devices, interfaces, names = ([key[index] for key in queues] for index in range(3))
+        try:
+            async with self._ready().connection() as connection:
+                rows = await (await connection.execute(query, (devices, interfaces, names, timestamp(before)))).fetchall()
+        except Error as error:
+            raise StoreError(f"Couldn't read the queues' latest samples before {before:.0f}: {error}") from None
+        found = {}
+        for device, interface, queue, at, *counts in rows:
+            values = {name: int(value) for name, value in zip(QUEUE_COUNTERS, counts)}
+            found[(device, interface, queue)] = QueueSample(
+                at.timestamp(), QueueCounters(device=device, interface=interface, queue=queue, **values)
+            )
+        return found
+
+    async def _keep_queues(self, samples: Sequence[QueueSample], rates: Sequence[QueueRate]) -> None:
+        from psycopg import Error
+
+        names = ", ".join(QUEUE_COUNTERS)
+        try:
+            async with self._ready().connection() as connection:
+                async with connection.cursor() as cursor:
+                    async with cursor.copy(f"COPY queue_samples (at, device, interface, queue, {names}) FROM STDIN") as copy:
+                        for sample in samples:
+                            queue = sample.counters
+                            await copy.write_row([timestamp(sample.at), queue.device, queue.interface, queue.queue,
+                                                  *(getattr(queue, name) for name in QUEUE_COUNTERS)])
+                    copy_sql = f"COPY queue_rates (start, at, device, interface, queue, {names}) FROM STDIN"
+                    async with cursor.copy(copy_sql) as copy:
+                        for found in rates:
+                            await copy.write_row([timestamp(found.start), timestamp(found.end), found.device,
+                                                  found.interface, found.queue,
+                                                  *(getattr(found, name) for name in QUEUE_COUNTERS)])
+                    await cursor.executemany(
+                        "INSERT INTO interface_queues (device, interface, queue, forwarding_classes, last_at) "
+                        "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (device, interface, queue) DO UPDATE SET "
+                        "forwarding_classes = excluded.forwarding_classes, last_at = excluded.last_at "
+                        "WHERE interface_queues.last_at <= excluded.last_at",
+                        [(sample.counters.device, sample.counters.interface, sample.counters.queue,
+                          sample.counters.forwarding_classes, timestamp(sample.at)) for sample in samples],
+                    )
+        except Error as error:
+            at = samples[0].at if samples else 0
+            raise StoreError(f"Couldn't keep the queues' samples from {at:.0f}: {error}") from None
 
     async def _keep(self, samples: Sequence[Sample], rates: Sequence[Rate | None]) -> None:
         from psycopg import Error
@@ -570,6 +827,49 @@ class TimescaleStore(Store):
                 speed_bps=None if speed_bps is None else int(speed_bps),
             ))
         return found
+
+    async def queue_rates(self, device: str, port: str, since: float, step: int | None = None) -> list[QueueRate]:
+        from psycopg import Error
+
+        check_step(step)
+        values: dict[str, Any] = {"device": device, "port": port}
+        where = "device = %(device)s AND interface = %(port)s"
+        names = ", ".join(QUEUE_COUNTERS)
+        if step is None:
+            query = (
+                f"SELECT queue, start, at, extract(epoch FROM at - start), {names} FROM queue_rates "
+                f"WHERE {where} AND at > %(since)s ORDER BY at, queue"
+            )
+            values["since"] = timestamp(since)
+        else:
+            view = QUEUE_ROLLUP_VIEWS[max(rollup for rollup in QUEUE_ROLLUP_VIEWS if step % rollup == 0)][0]
+            query = (
+                f"SELECT queue, {QUEUE_OF_ROLLUPS} FROM {view} WHERE {where} AND bucket >= %(begin)s "
+                "GROUP BY queue, time_bucket(make_interval(secs => %(step)s), bucket, origin => %(origin)s) "
+                "ORDER BY 3, 1"
+            )
+            values.update(begin=timestamp(first_step(since, step)), step=step, origin=timestamp(0))
+        try:
+            async with self._ready().connection() as connection:
+                rows = await (await connection.execute(query, values)).fetchall()
+        except Error as error:
+            raise StoreError(f"Couldn't read {device}:{port}'s queues: {error}") from None
+        return [
+            QueueRate(device=device, interface=port, queue=queue, start=start.timestamp(), end=at.timestamp(),
+                      seconds=float(seconds), **{name: int(value) for name, value in zip(QUEUE_COUNTERS, counts)})
+            for queue, start, at, seconds, *counts in rows
+        ]
+
+    async def queues(self, device: str, port: str) -> dict[str, list[str]]:
+        from psycopg import Error
+
+        query = "SELECT queue, forwarding_classes FROM interface_queues WHERE device = %s AND interface = %s"
+        try:
+            async with self._ready().connection() as connection:
+                rows = await (await connection.execute(query, (device, port))).fetchall()
+        except Error as error:
+            raise StoreError(f"Couldn't read {device}:{port}'s queues: {error}") from None
+        return {queue: list(classes) for queue, classes in rows}
 
 
 async def check_store(store: Store) -> None:

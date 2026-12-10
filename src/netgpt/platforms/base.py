@@ -28,6 +28,7 @@ from netgpt.primitives import (
     OspfInterface,
     OspfNeighbor,
     PingResult,
+    QueueCounters,
     Route,
 )
 
@@ -51,6 +52,9 @@ class Platform(ABC):
     management_interfaces: ClassVar[re.Pattern[str] | None] = None
     # How many pings a sweep may have in flight at once over one connection to the device.
     sweep_width: ClassVar[int] = 1
+    # The port counter (out_errors or out_discards) the platform also counts its output queues' drops in, if any, so
+    # traffic counts each drop once: as the queue's.
+    queue_drops_counted_in: ClassVar[str | None] = None
 
     def __init__(self, device: Device, credentials: Credentials) -> None:
         if device.tls_ca is not None and not device.tls_ca.is_file():
@@ -99,6 +103,23 @@ class Platform(ABC):
     async def interface_counters(self) -> list[InterfaceCounters]:
         """Return each port's traffic and error counters, and its speed."""
         raise self._unsupported("interface counters")
+
+    async def queue_counters(self) -> list[QueueCounters]:
+        """Return every output queue's counters on every port, the queues that have carried nothing included."""
+        raise self._unsupported("queue counters")
+
+    async def counters(self) -> tuple[list[InterfaceCounters], list[QueueCounters]]:
+        """
+        One poll's counters: every port's, and its output queues'. A platform that can
+        reads both at once, so a drop counted in both is in both readings or neither. A
+        platform that doesn't read queues has none.
+        """
+        ports = await self.interface_counters()
+        try:
+            queues = await self.queue_counters()
+        except UnsupportedError:
+            queues = []
+        return ports, queues
 
     async def mac_table(self) -> list[MacEntry]:
         """Return the device's layer 2 forwarding entries across all network instances."""

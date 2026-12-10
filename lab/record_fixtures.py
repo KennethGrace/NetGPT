@@ -28,13 +28,15 @@ import httpx
 from netgpt.inventory import Inventory
 from netgpt.platforms.srlinux import SRLinuxPlatform
 
-TABLES: dict[str, Callable[[SRLinuxPlatform], Awaitable[list]]] = {
+TABLES: dict[str, Callable[[SRLinuxPlatform], Awaitable[list | tuple]]] = {
     "lldp": lambda platform: platform.lldp_neighbors(),
     "arp": lambda platform: platform.arp_table(),
     "mac_table": lambda platform: platform.mac_table(),
     "interfaces": lambda platform: platform.interfaces(),
     "route_table": lambda platform: platform.routes("default"),
     "interface_counters": lambda platform: platform.interface_counters(),
+    # The ports' counters and their queues', in one request.
+    "counters": lambda platform: platform.counters(),
     # ospf_interfaces and ospf_neighbors make the same request.
     "ospf": lambda platform: platform.ospf_interfaces(),
 }
@@ -69,7 +71,8 @@ async def record(inventory: Inventory, out: Path, tables: list[str]) -> None:
             async with SRLinuxPlatform(device, inventory.credentials_for(device), transport=transport) as platform:
                 items = await query(platform)
             (folder / f"{table}.json").write_text(json.dumps(json.loads(transport.body), indent=1) + "\n")
-            print(f"{device.name} {table}: {len(items)} records")
+            count = sum(map(len, items)) if isinstance(items, tuple) else len(items)
+            print(f"{device.name} {table}: {count} records")
 
 
 def main() -> None:

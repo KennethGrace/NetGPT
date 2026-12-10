@@ -29,7 +29,7 @@ from netgpt.statistics import Poller
 from netgpt.views import make_view
 from netgpt.web import build_app
 
-from fakes import CommandReplay, FakePlatform, NetconfReplay, ScriptedOllama, recorded_lab, recorded_wan
+from fakes import CommandReplay, FakePlatform, NetconfReplay, QueuedPlatform, ScriptedOllama, recorded_lab, recorded_wan
 from schemas import SCHEMA, check, published
 
 TOKEN = "correct-horse-battery-staple"
@@ -110,7 +110,8 @@ async def test_what_every_tool_sends_matches_the_schema(inventory: Inventory, co
 @pytest.mark.anyio
 async def test_the_traffic_and_charts_the_page_reads_match_the_schema(inventory: Inventory, counter_reads: dict[str, int]) -> None:
     now = [1000.0]
-    poller = Poller(inventory, platforms={"fake": FakePlatform}, interval=30, clock=lambda: now[0])
+    # With output queues, so the traffic has queue drops in it.
+    poller = Poller(inventory, platforms={"fake": QueuedPlatform}, interval=30, clock=lambda: now[0])
     for _ in range(3):
         await poller.poll()
         now[0] += 30
@@ -124,6 +125,7 @@ async def test_the_traffic_and_charts_the_page_reads_match_the_schema(inventory:
             traffic = (await page.get("/api/v1/traffic")).json()
             chart = (await page.get("/api/v1/chart", params={"port": "leaf1"})).json()
     assert traffic["ports"] and chart["lines"]
+    assert any(port["queue_drops"] for port in traffic["ports"])
     check("Traffic", traffic)
     check("Chart", chart)
 

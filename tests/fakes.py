@@ -31,6 +31,7 @@ from netgpt.primitives import (
     OspfInterface,
     OspfNeighbor,
     PingResult,
+    QueueCounters,
     Route,
 )
 from netgpt.topology import Topology, build_ospf, build_topology
@@ -353,6 +354,32 @@ def calls(name: str, arguments: dict[str, Any], call_id: str = "call_1", content
 def says(text: str) -> dict[str, Any]:
     """A model reply that answers."""
     return {"role": "assistant", "content": text}
+
+
+class QueuedPlatform(FakePlatform):
+    """
+    The fake platform with output queues, which counts each queue drop as an output
+    error too, as SR Linux does. Each read, ethernet-1/1's best-effort queue sends 997
+    more packets and drops 3, and its control queue sends 10; the rest carry nothing.
+    """
+
+    queue_drops_counted_in = "out_errors"
+
+    async def interface_counters(self) -> list[InterfaceCounters]:
+        [port] = await super().interface_counters()
+        return [port.model_copy(update={"out_errors": FakePlatform.counter_reads[self.device.name] * 3})]
+
+    async def queue_counters(self) -> list[QueueCounters]:
+        reads = FakePlatform.counter_reads[self.device.name]
+
+        def queue(name: str, sent: int, dropped: int = 0) -> QueueCounters:
+            return QueueCounters(
+                device=self.device.name, interface="ethernet-1/1", queue=name, forwarding_classes=[f"fc{name[-1]}"],
+                transmitted_packets=sent, transmitted_octets=sent * 1000, dropped_packets=dropped,
+                dropped_octets=dropped * 1000,
+            )
+
+        return [queue("unicast-0", reads * 997, reads * 3), queue("unicast-6", reads * 10), queue("multicast-0", 0)]
 
 
 class ScriptedOllama:

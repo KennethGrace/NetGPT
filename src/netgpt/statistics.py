@@ -1,7 +1,9 @@
 """
 The statistics module polls every device's interface counters on an interval and
 turns them into rates: bits per second each way, a share of the port's speed, and
-the errors, discards, and link flaps counted between polls.
+the errors, discards, and link flaps counted between polls. Where a platform reads
+them, each port's output queues are polled with it, so traffic can say which queue
+dropped packets for lack of room.
 
 Counters only grow, so a rate is the difference between two readings over the time
 between them. A counter that goes backwards was reset (the device restarted, or
@@ -30,8 +32,8 @@ from pydantic import BaseModel, Field
 
 from netgpt.inventory import Inventory, InventoryError
 from netgpt.platforms import PLATFORMS, Platform, PlatformError, connect
-from netgpt.primitives import DeviceError, InterfaceTraffic
-from netgpt.store import MemoryStore, Rate, Store, StoreError, combine
+from netgpt.primitives import DeviceError, InterfaceTraffic, QueueDrops
+from netgpt.store import MemoryStore, QueueRate, Rate, Store, StoreError, combine, combine_queues
 
 logger = logging.getLogger("netgpt")
 
@@ -127,12 +129,48 @@ def step_for(seconds: float, interval: float) -> int | None:
     return next((step for step in STEPS if seconds / step <= MOST_POINTS), STEPS[-1])
 
 
-def summarize(device: str, port: str, rates: Sequence[Rate], latest: Rate, oper_state: str | None) -> InterfaceTraffic:
+def significant(value: float, figures: int = 3) -> float:
+    """A value to a few significant figures, so a small share stays readable: 0.000237, not 0.0."""
+    return float(f"{value:.{figures}g}")
+
+
+def queue_drops(rates: Sequence[QueueRate], classes: dict[str, list[str]]) -> list[QueueDrops]:
+    """Each queue that dropped packets in a port's queue rates over a window, with the forwarding classes it carries."""
+    by_queue: dict[str, list[QueueRate]] = {}
+    for found in rates:
+        by_queue.setdefault(found.queue, []).append(found)
+    drops = []
+    for queue in sorted(by_queue, key=port_order):
+        whole = combine_queues(by_queue[queue])
+        if not whole.dropped_packets:
+            continue
+        given = whole.dropped_packets + whole.transmitted_packets
+        drops.append(QueueDrops(
+            queue=queue, forwarding_classes=classes.get(queue, []), dropped_packets=whole.dropped_packets,
+            transmitted_packets=whole.transmitted_packets, percent=significant(100 * whole.dropped_packets / given),
+        ))
+    return drops
+
+
+def summarize(
+    device: str,
+    port: str,
+    rates: Sequence[Rate],
+    latest: Rate,
+    oper_state: str | None,
+    drops: Sequence[QueueDrops] = (),
+    drops_counted_in: str | None = None,
+) -> InterfaceTraffic:
     """
     What one port's rates over a window say: rates read poll by poll or in rollups,
-    and the latest interval between polls.
+    the latest interval between polls, and its queues' drops. A platform that counts
+    its queues' drops in a port counter too (drops_counted_in) has them taken out of
+    it, so each drop is counted once, as the queue's.
     """
     whole = combine(rates)
+    counted = {"out_errors": whole.out_errors, "out_discards": whole.out_discards}
+    if drops_counted_in in counted:
+        counted[drops_counted_in] = max(0, counted[drops_counted_in] - sum(drop.dropped_packets for drop in drops))
 
     def mbps(bps: float) -> float:
         return round(bps / 1e6, 3)
@@ -155,10 +193,11 @@ def summarize(device: str, port: str, rates: Sequence[Rate], latest: Rate, oper_
         peak_in_mbps=mbps(whole.peak_in_bps),
         peak_out_mbps=mbps(whole.peak_out_bps),
         in_errors=whole.in_errors,
-        out_errors=whole.out_errors,
+        out_errors=counted["out_errors"],
         in_discards=whole.in_discards,
-        out_discards=whole.out_discards,
+        out_discards=counted["out_discards"],
         flaps=whole.flaps,
+        queue_drops=list(drops),
     )
 
 
@@ -197,10 +236,10 @@ def describe_chart(chart: Chart) -> str:
 
 class Poller:
     """
-    Polls every device in the inventory for its interface counters, every interval
-    seconds, and keeps the samples in a store: the last hour in memory, unless it is
-    given another. Run it with running(), which polls in the background until the
-    block ends.
+    Polls every device in the inventory for its interface counters (and its output
+    queues', where the platform reads them), every interval seconds, and keeps the
+    samples in a store: the last hour in memory, unless it is given another. Run it
+    with running(), which polls in the background until the block ends.
     """
 
     def __init__(
@@ -222,6 +261,11 @@ class Poller:
             for device in inventory.devices
             if device.platform in platforms
         }
+        self._drops_counted_in = {
+            device.name: platforms[device.platform].queue_drops_counted_in
+            for device in inventory.devices
+            if device.platform in platforms
+        }
         # Each device's error from its latest poll, while it keeps failing.
         self._errors: dict[str, str] = {}
         self._users = 0
@@ -233,13 +277,16 @@ class Poller:
         async def one(name: str) -> None:
             try:
                 async with connect(self._inventory, name, self._platforms) as platform:
-                    readings = await platform.interface_counters()
+                    readings, queues = await platform.counters()
             except (InventoryError, PlatformError) as error:
                 logger.info("Polling %s failed: %s", name, error)
                 self._errors[name] = str(error)
                 return
+            at, longest = self._clock(), LONGEST_GAP * self.interval
             try:
-                await self.store.add(self._clock(), readings, longest=LONGEST_GAP * self.interval)
+                await self.store.add(at, readings, longest=longest)
+                if queues:
+                    await self.store.add_queues(at, queues, longest=longest)
             except StoreError as error:
                 logger.warning("Keeping %s's counters failed: %s", name, error)
                 self._errors[name] = f"{name} answered, but its counters couldn't be kept: {error}"
@@ -298,7 +345,11 @@ class Poller:
             # polls, the rollup's average is the latest there is.
             latest = (await self.store.rates(device, port, since=latest.end - 0.001) or [latest])[-1]
         last = await self.store.samples(device, port, since=self._clock())
-        return summarize(device, port, rates, latest, last[-1].counters.oper_state if last else None)
+        drops = queue_drops(await self.store.queue_rates(device, port, since, step), await self.store.queues(device, port))
+        return summarize(
+            device, port, rates, latest, last[-1].counters.oper_state if last else None, drops,
+            self._drops_counted_in.get(device),
+        )
 
     async def traffic(self, devices: list[str] | None, minutes: float) -> tuple[list[InterfaceTraffic], list[DeviceError]]:
         """Each port's traffic over the last minutes, on the named devices or all of them, and why any device has none."""
