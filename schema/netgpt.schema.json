@@ -225,6 +225,18 @@
         "margin_percent": {
           "description": "How far percent can be off without anything lost. The two devices refresh their counters on their own, about once a second, so up to about a second's packets at each end of the window, and at least one, are counted at one end and not yet at the other. A percent within the margin may be no loss at all; over a longer window the margin is smaller.",
           "type": "number"
+        },
+        "recent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RecentLoss"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The window's last 5 minutes on their own, when it reaches further back: a loss here is going on now, and one in the whole window but not here has stopped. null when the window is no longer than that."
         }
       },
       "required": [
@@ -235,7 +247,8 @@
         "arrived",
         "lost",
         "percent",
-        "margin_percent"
+        "margin_percent",
+        "recent"
       ],
       "title": "CableLoss",
       "type": "object"
@@ -1451,6 +1464,40 @@
         "percent"
       ],
       "title": "QueueDrops",
+      "type": "object"
+    },
+    "RecentLoss": {
+      "description": "The last few minutes of a cable's window, measured on their own: whether the\ncable is losing packets now.",
+      "properties": {
+        "minutes": {
+          "description": "How far back these figures go: the end of the window.",
+          "type": "number"
+        },
+        "sent": {
+          "description": "Packets the sender counted sending in these minutes.",
+          "type": "integer"
+        },
+        "lost": {
+          "description": "Of those, packets neither end counted reaching the receiver.",
+          "type": "integer"
+        },
+        "percent": {
+          "description": "lost as a percent of sent.",
+          "type": "number"
+        },
+        "margin_percent": {
+          "description": "How far percent can be off without anything lost, as for the whole window.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "minutes",
+        "sent",
+        "lost",
+        "percent",
+        "margin_percent"
+      ],
+      "title": "RecentLoss",
       "type": "object"
     },
     "Refusal": {

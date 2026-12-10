@@ -57,6 +57,23 @@ NO_ROOM = (
     "This answer was about {tokens:,} tokens, and only about {room:,} tokens of this conversation's context are "
     "left, so it was dropped. Ask for less: fewer devices, the tool's filters, or topology's focus."
 )
+# The tools whose answers a page draws from their structured content, besides the text the model reads.
+DISPLAY_TOOL = "display"
+CHART_TOOL = "chart"
+DRAWING_TOOLS = (DISPLAY_TOOL, CHART_TOOL)
+# A drawing with no room for its description is drawn all the same. Told only that it was dropped, a model told the
+# user the map might not show what the page had drawn.
+DRAWN_NO_ROOM = (
+    "The page drew this, but its description, about {tokens:,} tokens, was dropped: only about {room:,} tokens of "
+    "this conversation's context are left."
+)
+# With less room than this left for tool answers, the next one would almost surely be dropped: a ping's fits, but
+# hardly any table's. qwen4 35b-a3b, thinking at 32K, spent three replies on calls dropped with no room left.
+LEAST_ROOM = 500
+CONTEXT_SPENT = (
+    "This conversation's context has no room left for another tool's answer. Answer the question now from what "
+    "you have found, say what you could not check, and that a new conversation would have room to check it."
+)
 # What Ollama says when a conversation outgrew the context: it trimmed messages from the front, the question among them.
 OVERFLOWED = "no user query found in messages"
 CONTEXT_FULL = (
@@ -295,6 +312,8 @@ class Chat:
         self.messages.append({"role": "user", "content": question})
         try:
             for _ in range(self._max_rounds):
+                if (room := self.room()) is not None and room < LEAST_ROOM:
+                    return await self._last_word(observer, CONTEXT_SPENT)
                 message = await self._reply(observer)
                 calls = message.get("tool_calls") or []
                 if not calls:
@@ -306,17 +325,22 @@ class Chat:
                 self.messages.append(message if self.keep_notes else {**message, "content": ""})
                 for call in calls:
                     self.messages.append(await self._run_tool(call, observer))
-            return await self._last_word(observer)
+            return await self._last_word(observer, OUT_OF_TOOLS)
         except ChatError:
             # Drop the unanswered question so the conversation can carry on.
             del self.messages[checkpoint:]
             raise
 
-    async def _last_word(self, observer: ChatObserver) -> str:
-        """Ask for an answer with no tools offered, once every reply has gone on tool calls."""
-        self.messages.append({"role": "user", "content": OUT_OF_TOOLS})
+    async def _last_word(self, observer: ChatObserver, prompt: str) -> str:
+        """
+        Ask for an answer with no tools offered, once every reply has gone on tool calls
+        (OUT_OF_TOOLS) or the context has no room for another tool's answer (CONTEXT_SPENT).
+        """
+        self.messages.append({"role": "user", "content": prompt})
         message = await self._reply(observer, tools=False)
         if not message["content"].strip():
+            if prompt == CONTEXT_SPENT:
+                raise ChatError(f"{self.model} gave no answer when its context had no room left for tools.")
             raise ChatError(f"{self.model} was still calling tools after {self._max_rounds} turns.")
         self.messages.append({key: value for key, value in message.items() if key != "tool_calls"})
         return message["content"].strip()
@@ -397,7 +421,10 @@ class Chat:
         room, tokens = self.room(), tokens_in(text)
         if room is not None and tokens > room:
             # Sent on, it would push the question out of the context, and Ollama would refuse the conversation.
-            text, failed = NO_ROOM.format(tokens=tokens, room=max(room, 0)), True
+            if name in DRAWING_TOOLS and not failed and result.structured_content is not None:
+                text = DRAWN_NO_ROOM.format(tokens=tokens, room=max(room, 0))
+            else:
+                text, failed = NO_ROOM.format(tokens=tokens, room=max(room, 0)), True
         observer.tool_call(name, arguments, text, failed, result.structured_content)
         message = {"role": "tool", "tool_name": name, "content": text}
         if "id" in call:

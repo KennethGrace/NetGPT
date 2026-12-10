@@ -53,7 +53,7 @@ from netgpt.primitives import (
     Route,
 )
 from netgpt.statistics import (
-    DEFAULT_INTERVAL, MAX_CHART_PORTS, Chart, ChartError, Metric, Poller, describe_chart, duration, poll_by_poll,
+    DEFAULT_INTERVAL, MAX_CHART_PORTS, RECENT_LOSS, Chart, ChartError, Metric, Poller, describe_chart, duration, poll_by_poll,
 )
 from netgpt.store import STORE_HELP, StoreError, check_store, open_store
 from netgpt.topology import Layer, PlaneChoice, Topology
@@ -464,7 +464,8 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
                 "room (queue_drops: which queue and forwarding class, and what share of its packets), and on a port "
                 "cabled to another device NetGPT polls (cable), what was lost on the cable each way: packets one end "
                 "counted sending that the other never counted arriving (lost_in, lost_out), which no error or discard "
-                "counter shows. Use it to find busy or saturated links, links that drop, lose, or damage packets, and "
+                f"counter shows, with the window's last {RECENT_LOSS / 60:g} minutes on their own (recent) to tell a "
+                "loss going on now from one that stopped. Use it to find busy or saturated links, links that drop, lose, or damage packets, and "
                 "congested queues. It looks back as "
                 f"far as {duration(statistics.reach)}. One call covers every device; name devices only to leave the "
                 "others out."

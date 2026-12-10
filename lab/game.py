@@ -60,6 +60,7 @@ from netgpt.chat import (
     DEFAULT_CONTEXT,
     DEFAULT_MODEL,
     DEFAULT_OLLAMA,
+    CONTEXT_SPENT,
     Chat,
     OUT_OF_TOOLS,
     ChatError,
@@ -366,6 +367,8 @@ async def play_round(chat: Chat, inventory: Inventory, lab: Lab, faults: list[Fa
         "replies": sum(message["role"] == "assistant" for message in chat.messages) if answer is not None else None,
         # Whether the answer came from the reply with no tools offered, after every other reply called tools.
         "last_word": answer is not None and any(message["content"] == OUT_OF_TOOLS for message in chat.messages),
+        # Whether it came from a reply with no tools offered because the context had no room left for their answers.
+        "context_spent": answer is not None and any(message["content"] == CONTEXT_SPENT for message in chat.messages),
         # Names and arguments. Rounds played before the arguments were kept list only the names.
         "tool_calls": watcher.calls,
         "tool_errors": watcher.errors,
@@ -379,6 +382,7 @@ def show_round(record: dict[str, Any]) -> None:
     faults = faults_of(record)
     disagreement = f"; the rubric said {record['rubric']}" if record.get("rubric", record["verdict"]) != record["verdict"] else ""
     last_word = ", answered when out of tool calls" if record.get("last_word") else ""
+    last_word += ", answered when its context was full" if record.get("context_spent") else ""
     where = " + ".join(record["variants"]) if record.get("anywhere") else record["fault"]
     print(
         f"{where}: {record['verdict'].upper()} in {record['seconds']:.0f} s, "

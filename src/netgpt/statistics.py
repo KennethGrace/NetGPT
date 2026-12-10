@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 
 from netgpt.inventory import Inventory, InventoryError
 from netgpt.platforms import PLATFORMS, Platform, PlatformError, connect
-from netgpt.primitives import CableLoss, DeviceError, InterfaceTraffic, QueueDrops
+from netgpt.primitives import CableLoss, DeviceError, InterfaceTraffic, QueueDrops, RecentLoss
 from netgpt.store import (
     MemoryStore, QueueRate, Rate, Sample, Store, StoreError, combine, combine_queues, differences, measurable,
 )
@@ -60,6 +60,9 @@ MAX_CHART_PORTS = 6
 # Each device refreshes its counters on a clock of its own (SR Linux about once a second, on the WAN lab's IXR-D2Ls),
 # so two devices' counters read together can be up to this many seconds apart, besides the moments their answers arrived.
 COUNTER_LAG = 1.0
+# A cable's loss over a long window doesn't say when it happened, so its last minutes are measured on their own too:
+# the page's window, so the map and the model see the same loss now.
+RECENT_LOSS = 300.0
 
 
 class ChartError(ValueError):
@@ -170,10 +173,14 @@ def packets(samples: Sequence[Sample], longest: float, add_errors: bool) -> list
     return found
 
 
-def cable_loss(sender: str, receiver: str, sent: Sequence[Packets], received: Sequence[Packets]) -> CableLoss | None:
+def cable_loss(
+    sender: str, receiver: str, sent: Sequence[Packets], received: Sequence[Packets], recent: float = RECENT_LOSS
+) -> CableLoss | None:
     """
     What one end of a cable sent beside what the other counted arriving, over the
-    intervals both measured from the same polls, or None if there are none.
+    intervals both measured from the same polls, or None if there are none. When the
+    intervals reach further back than recent seconds, the last of them are measured
+    on their own too, so a loss that has stopped isn't read as one going on now.
 
     Within an unbroken run of intervals, packets counted at one end a moment before
     the other cancel out, so only the run's two ends can be off: by what the sender
@@ -193,6 +200,25 @@ def cable_loss(sender: str, receiver: str, sent: Sequence[Packets], received: Se
                 break
     if not pairs:
         return None
+    total_sent, total_arrived, margin = measured(pairs)
+    lost = max(0, total_sent - total_arrived)
+    # An interval is recent if most of it is: its middle falls inside the last recent seconds.
+    latest = [pair for pair in pairs if (pair[0].start + pair[0].end) / 2 >= pairs[-1][0].end - recent]
+    return CableLoss(
+        sender=sender,
+        receiver=receiver,
+        minutes=round((pairs[-1][0].end - pairs[0][0].start) / 60, 1),
+        sent=total_sent,
+        arrived=total_arrived,
+        lost=lost,
+        percent=loss_percent(lost, total_sent),
+        margin_percent=loss_percent(margin, total_sent, 2),
+        recent=recent_loss(latest) if latest and len(latest) < len(pairs) else None,
+    )
+
+
+def measured(pairs: Sequence[tuple[Packets, Packets]]) -> tuple[int, int, float]:
+    """What the sender sent over paired intervals, what arrived, and the margin: see cable_loss."""
 
     def edge(one: Packets, other: Packets, apart: float) -> float:
         """What the sender sent while the two devices' counters could disagree at one end of a run."""
@@ -208,19 +234,25 @@ def cable_loss(sender: str, receiver: str, sent: Sequence[Packets], received: Se
             margin += edge(first, first_other, abs(first.start - first_other.start))
             margin += edge(one, other, abs(one.end - other.end))
             run_start = index + 1
-    total_sent = sum(one.sent for one, _ in pairs)
-    total_arrived = sum(other.arrived for _, other in pairs)
-    lost = max(0, total_sent - total_arrived)
-    return CableLoss(
-        sender=sender,
-        receiver=receiver,
+    return sum(one.sent for one, _ in pairs), sum(other.arrived for _, other in pairs), margin
+
+
+def recent_loss(pairs: Sequence[tuple[Packets, Packets]]) -> RecentLoss:
+    """A cable's loss over its last paired intervals, measured on their own."""
+    sent, arrived, margin = measured(pairs)
+    lost = max(0, sent - arrived)
+    return RecentLoss(
         minutes=round((pairs[-1][0].end - pairs[0][0].start) / 60, 1),
-        sent=total_sent,
-        arrived=total_arrived,
+        sent=sent,
         lost=lost,
-        percent=significant(100 * lost / total_sent) if total_sent else 0.0,
-        margin_percent=significant(100 * margin / total_sent, 2) if total_sent else 0.0,
+        percent=loss_percent(lost, sent),
+        margin_percent=loss_percent(margin, sent, 2),
     )
+
+
+def loss_percent(part: float, sent: int, figures: int = 3) -> float:
+    """part as a percent of sent, to so many significant figures, or 0 if nothing was sent."""
+    return significant(100 * part / sent, figures) if sent else 0.0
 
 
 def queue_drops(rates: Sequence[QueueRate], classes: dict[str, list[str]]) -> list[QueueDrops]:

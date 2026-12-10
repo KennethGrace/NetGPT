@@ -140,6 +140,19 @@ class QueueDrops(BaseModel):
     percent: float = Field(description="dropped_packets as a percent of every packet the queue was given, sent or dropped.")
 
 
+class RecentLoss(BaseModel):
+    """
+    The last few minutes of a cable's window, measured on their own: whether the
+    cable is losing packets now.
+    """
+
+    minutes: float = Field(description="How far back these figures go: the end of the window.")
+    sent: int = Field(description="Packets the sender counted sending in these minutes.")
+    lost: int = Field(description="Of those, packets neither end counted reaching the receiver.")
+    percent: float = Field(description="lost as a percent of sent.")
+    margin_percent: float = Field(description="How far percent can be off without anything lost, as for the whole window.")
+
+
 class CableLoss(BaseModel):
     """
     What one end of a cable sent over a window, beside what the other end counted
@@ -158,6 +171,11 @@ class CableLoss(BaseModel):
         description="How far percent can be off without anything lost. The two devices refresh their counters on their own, "
         "about once a second, so up to about a second's packets at each end of the window, and at least one, are counted "
         "at one end and not yet at the other. A percent within the margin may be no loss at all; over a longer window the margin is smaller."
+    )
+    recent: RecentLoss | None = Field(
+        None,
+        description="The window's last 5 minutes on their own, when it reaches further back: a loss here is going on now, "
+        "and one in the whole window but not here has stopped. null when the window is no longer than that.",
     )
 
 

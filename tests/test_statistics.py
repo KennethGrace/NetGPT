@@ -12,9 +12,9 @@ from collections.abc import Sequence
 import pytest
 
 from netgpt.inventory import Inventory
-from netgpt.primitives import InterfaceCounters, QueueDrops
+from netgpt.primitives import CableLoss, InterfaceCounters, QueueDrops
 from netgpt.statistics import (
-    ChartError, Packets, Poller, cable_loss, describe_chart, duration, packets, per, speed_name, step_for,
+    RECENT_LOSS, ChartError, Packets, Poller, cable_loss, describe_chart, duration, packets, per, speed_name, step_for,
 )
 from netgpt.store import MemoryStore, Rate, Sample, StoreError
 
@@ -342,8 +342,28 @@ def test_loss_is_counted_over_the_intervals_both_ends_measured_and_each_unbroken
     assert (found.sent, found.arrived, found.lost, found.percent, found.minutes) == (3_000, 2_970, 30, 1.0, 2.0)
     # Two runs, so four ends, each 1,000 packets in 30 seconds for 1.2 seconds: 160 packets of 3,000.
     assert found.margin_percent == 5.3
+    # Two minutes: the whole window is recent.
+    assert found.recent is None
     # A receiver whose polls fall half an interval away from the sender's is measuring other moments.
     assert cable_loss("a:1", "b:1", sent, [Packets(start + 15, start + 45, 0, 990) for start in (0, 30, 60)]) is None
+
+
+def test_a_cables_last_five_minutes_are_measured_on_their_own_so_a_loss_that_stopped_isnt_read_as_going_on() -> None:
+    starts = range(0, 600, 30)
+    sent = [Packets(start, start + 30, 1_000, 0) for start in starts]
+    # The first five minutes lost 5%, and the cable was mended.
+    found = cable_loss("a:1", "b:1", sent, [Packets(start, start + 30, 0, 950 if start < 300 else 1_000) for start in starts])
+    assert found is not None and found.recent is not None
+    assert (found.minutes, found.lost, found.percent) == (10.0, 500, 2.5)
+    assert (found.recent.minutes, found.recent.sent, found.recent.lost, found.recent.percent) == (5.0, 10_000, 0, 0.0)
+    # The same cable, clean until two minutes ago: a small share of the window, and 5% now.
+    found = cable_loss("a:1", "b:1", sent, [Packets(start, start + 30, 0, 950 if start >= 480 else 1_000) for start in starts])
+    assert found is not None and found.recent is not None
+    assert (found.lost, found.percent) == (200, 1.0)
+    assert (found.recent.lost, found.recent.percent) == (200, 2.0)
+    # One run, two ends, each a second of 1,000 packets in 30 seconds: 67 of 10,000.
+    assert found.recent.margin_percent == 0.67
+    assert f"last {RECENT_LOSS / 60:g} minutes" in (CableLoss.model_fields["recent"].description or "")
 
 
 def test_a_link_carrying_only_hellos_is_never_given_less_than_a_packet_of_margin_at_each_end_of_a_run() -> None:

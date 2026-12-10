@@ -46,11 +46,9 @@ from starlette.routing import Mount, Route
 
 from netgpt import REPOSITORY, __version__
 from netgpt.api import COOKIE, build_api
-from netgpt.chat import Chat, ChatError, ChatObserver
+from netgpt.chat import CHART_TOOL, DISPLAY_TOOL, Chat, ChatError, ChatObserver
 from netgpt.engine import Engine
 
-DISPLAY_TOOL = "display"
-CHART_TOOL = "chart"
 # What each of the page's files is served as, by its extension. Every file under static/ with one of them is served.
 MEDIA_TYPES = {
     ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".txt": "text/plain",
