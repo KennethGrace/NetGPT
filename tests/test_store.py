@@ -51,8 +51,32 @@ async def timescale_stores() -> AsyncIterator[MakeStore]:
     finally:
         for store in opened:
             await store.close()
-        async with await psycopg.AsyncConnection.connect(TEST_STORE, autocommit=True) as connection:
-            await connection.execute(f"DROP SCHEMA {schema} CASCADE")
+        await drop_schema(schema)
+
+
+async def drop_schema(schema: str) -> None:
+    """
+    Drop a test's schema, with its tables, rollups, and TimescaleDB's jobs on them. A drop
+    that meets TimescaleDB's scheduler or a job working on them fails, with a deadlock or
+    "tuple concurrently deleted": CI's fresh database runs both, and 2 of its 34 drops met
+    one. So the jobs are deleted first, and a drop that still meets one is tried again.
+    """
+    import asyncio
+
+    import psycopg
+
+    for attempt in range(10):
+        try:
+            async with await psycopg.AsyncConnection.connect(TEST_STORE, autocommit=True) as connection:
+                await connection.execute(
+                    "SELECT delete_job(job_id) FROM timescaledb_information.jobs WHERE hypertable_schema = %s", (schema,)
+                )
+                await connection.execute(f"DROP SCHEMA {schema} CASCADE")
+            return
+        except (psycopg.errors.DeadlockDetected, psycopg.errors.InternalError_):
+            if attempt == 9:
+                raise
+            await asyncio.sleep(0.5)
 
 
 async def memory_store(window: float) -> Store:
