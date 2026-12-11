@@ -40,6 +40,9 @@ REFETCH_AFTER = 30.0
 # How long before its token expires a program gets a new one.
 RENEW_BEFORE = 30.0
 ISSUER_TIMEOUT = httpx.Timeout(10.0)
+# The scope an MCP client asks the issuer for, to use the engine: the one dev/keycloak.py makes, which puts the
+# engine's URL in a token's audience. Asked for nothing in particular, a client asks for every scope the issuer has.
+ENGINE_SCOPE = "netgpt-engine"
 
 
 class Refused(Exception):
@@ -66,7 +69,8 @@ class Caller:
 class Issuer:
     """
     An OpenID Connect issuer, at url, whose access tokens for audience the engine takes. Its keys are fetched from
-    the JWKS its discovery document names. A test hands in a transport that answers for it.
+    the JWKS its discovery document names. scope is the scope an MCP client asks it for (None for none). A test hands
+    in a transport that answers for it.
     """
 
     def __init__(
@@ -75,9 +79,11 @@ class Issuer:
         audience: str,
         transport: httpx.AsyncBaseTransport | None = None,
         clock: Callable[[], float] = time.monotonic,
+        scope: str | None = ENGINE_SCOPE,
     ) -> None:
         self.url = url.rstrip("/")
         self.audience = audience
+        self.scope = scope
         self._transport = transport
         self._clock = clock
         self._keys: dict[str, jwt.PyJWK] = {}

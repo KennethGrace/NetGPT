@@ -133,6 +133,14 @@ python -m netgpt --inventory lab/inventory.yml
   "headers": {"Authorization": "Bearer ${NETGPT_ENGINE_TOKEN}"}}}}
 ```
 
+An engine that takes Keycloak's tokens (`--issuer`) has MCP clients log in instead: a 401 names its resource metadata (`/.well-known/oauth-protected-resource/mcp`), which says where to log in and which scope to ask for. Claude Code logs in through the realm's `claude-code` client, with its callback on port 8182:
+
+```bash
+claude mcp add --transport http --client-id claude-code --callback-port 8182 netgpt-engine http://127.0.0.1:8081/mcp
+```
+
+Then `/mcp` in Claude Code, and Authenticate: a browser opens Keycloak's sign-in page, and after it Claude Code keeps the tokens and renews them itself.
+
 Each request stands on its own (stateless streamable HTTP, answered with JSON), so a client carries on across the engine's restarts. A request the engine refuses before the tools see it (no login, or a malformed answer limit) gets a JSON-RPC error saying why. Listening on loopback, `/mcp` refuses a request that names any other host, so a web page can't reach it by rebinding its own name to 127.0.0.1.
 
 `--max-answer` sets the tools' answer limit, as it does for `netgpt-mcp`. A client that knows how much its model can take asks for its own in a `NetGPT-Max-Answer` header, in tokens (0 for no limit). A client that can show what the model draws, such as netgpt-chat's page, uses `/mcp/display` instead, which also offers `display`, and `chart` while the engine polls.
@@ -366,11 +374,12 @@ The script makes:
 
 - A client for each program (`netgpt-chat`, `xspace`). It writes each one's login (the issuer, the client ID, and its secret) to `~/.config/netgpt/keycloak-CLIENT.json` (chmod 600), and prints none of it. The chat trades the login for an access token, and gets a new one shortly before it expires (Keycloak's last 5 minutes).
 - You, by username alone (the realm asks for no name or email), with a password it makes up in `~/.config/netgpt/keycloak-user.password`.
+- A public client for MCP clients a person logs in through (`claude-code`): the authorization code flow with PKCE, back to a callback on the person's machine at port 8182 (`--callback-port`). A login lasts 7 days without use and 30 at most, so an MCP client's refresh token outlives a break (Keycloak's defaults are 30 minutes and 10 hours).
 - A client scope that writes the engine's URL (`--engine`, by default http://127.0.0.1:8081) into every token's audience. Keycloak can't yet bind a token to the server a client names without an experimental feature, so the scope does it.
 
 The engine takes a token only if it comes from the issuer, is signed with a key the issuer publishes, hasn't expired, and has the engine's own URL in its audience (`--audience`, by default the address the engine listens on). It fetches the issuer's keys at startup, and again only when a token names a key it hasn't seen, so Keycloak isn't asked anything for each request. A refusal says what was wrong: the token expired, is for another service, or names another issuer. Keycloak names itself after the address it was reached at, so the compose file fixes that address (`KC_HOSTNAME`), and the engine's `--issuer` has to be the same URL. With `$NETGPT_ENGINE_TOKEN` set too, the engine also takes that token, for programs not moved to Keycloak yet. With `--issuer` and no token, it takes nothing else.
 
-The page still signs in with its own token, and MCP clients such as Claude Code can't log in through Keycloak yet: those come next.
+The page still signs in with its own token: that comes next.
 
 ## Legacy web app (v0.3)
 

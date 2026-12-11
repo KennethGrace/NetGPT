@@ -9,6 +9,11 @@ needs to take Keycloak's tokens. It can be run again: it makes what is missing a
 - A confidential client for each program that uses the engine (netgpt-chat --engine, xspace's proxy), which
   logs in with its client ID and secret. Each one's login is written to ~/.config/netgpt/keycloak-CLIENT.json
   (chmod 600): the issuer, the client ID, and the secret, which is never printed.
+- A public client for an MCP client that a person logs in through (Claude Code, as claude-code): the
+  authorization code flow with PKCE, back to a callback on the person's own machine at a fixed port
+  (Claude Code's --callback-port). Claude Code finds Keycloak from the engine's resource metadata.
+- A login that lasts: a person stays logged in for SESSION_IDLE without using it, and SESSION_MAX at most,
+  so an MCP client's refresh token outlives a lunch break. Keycloak's defaults are 30 minutes and 10 hours.
 - A person to log in as, by username alone (the realm asks for no name or email), whose password is
   ~/.config/netgpt/keycloak-user.password (chmod 600): made up and written there when the file doesn't exist,
   and given to Keycloak when the person is made, or with --reset-password.
@@ -32,8 +37,12 @@ from typing import Any
 import httpx
 
 CONFIG = Path("~/.config/netgpt").expanduser()
-SCOPE = "netgpt-engine"
+SCOPE = "netgpt-engine"  # netgpt.auth.ENGINE_SCOPE: the scope the engine tells MCP clients to ask for
 CLIENTS = ["netgpt-chat", "xspace"]
+MCP_CLIENT = "claude-code"
+CALLBACK_PORT = 8182
+SESSION_IDLE = 7 * 24 * 3600
+SESSION_MAX = 30 * 24 * 3600
 
 
 class SetupError(Exception):
@@ -98,6 +107,13 @@ def ensure_realm(admin: Admin) -> bool:
     made = admin.call("GET", f"/admin/realms/{admin.realm}", ok=(200, 404)).status_code == 404
     if made:
         admin.call("POST", "/admin/realms", {"realm": admin.realm, "enabled": True, "displayName": "NetGPT"})
+    realm = admin.call("GET", f"/admin/realms/{admin.realm}").json()
+    if (realm.get("ssoSessionIdleTimeout"), realm.get("ssoSessionMaxLifespan")) != (SESSION_IDLE, SESSION_MAX):
+        admin.call(
+            "PUT",
+            f"/admin/realms/{admin.realm}",
+            {"ssoSessionIdleTimeout": SESSION_IDLE, "ssoSessionMaxLifespan": SESSION_MAX},
+        )
     # Keycloak's user profile requires them by default, and won't let a person log in without them.
     profile = admin.call("GET", "/users/profile").json()
     required = [attribute.pop("required", None) for attribute in profile["attributes"] if attribute["name"] != "username"]
@@ -173,6 +189,37 @@ def ensure_client(admin: Admin, client_id: str, scope_id: str, issuer: str) -> t
     return path, done
 
 
+def ensure_mcp_client(admin: Admin, client_id: str, port: int, scope_id: str) -> str:
+    """A public client an MCP client logs a person in through, with PKCE, back to a callback at port on their machine."""
+    redirects = [f"http://localhost:{port}/callback", f"http://127.0.0.1:{port}/callback"]
+    settings = {
+        "clientId": client_id,
+        "description": "An MCP client a person logs in through, such as Claude Code, to use netgpt-engine's tools.",
+        "protocol": "openid-connect",
+        "publicClient": True,
+        "standardFlowEnabled": True,
+        "implicitFlowEnabled": False,
+        "directAccessGrantsEnabled": False,
+        "serviceAccountsEnabled": False,
+        "consentRequired": False,
+        "redirectUris": redirects,
+        "attributes": {"pkce.code.challenge.method": "S256", "post.logout.redirect.uris": "+"},
+    }
+    found = admin.call("GET", f"/clients?clientId={client_id}").json()
+    if found:
+        internal = found[0]["id"]
+        if set(found[0].get("redirectUris") or []) != set(redirects):
+            attributes = {**found[0].get("attributes", {}), **settings["attributes"]}
+            admin.call("PUT", f"/clients/{internal}", {**found[0], **settings, "attributes": attributes})
+            done = "updated"
+        else:
+            done = "kept"
+    else:
+        internal, done = admin.made(admin.call("POST", "/clients", settings)), "made"
+    admin.call("PUT", f"/clients/{internal}/default-client-scopes/{scope_id}", ok=(204, 409))
+    return done
+
+
 def ensure_person(admin: Admin, username: str, password_file: Path, reset: bool) -> str:
     """The person to log in as, with the password in password_file (made up there if the file doesn't exist)."""
     if not password_file.exists():
@@ -203,6 +250,16 @@ def main() -> None:
     parser.add_argument(
         "--client", action="append", help=f"A program's client to make; repeat for several (default: {', '.join(CLIENTS)})."
     )
+    parser.add_argument(
+        "--mcp-client", default=MCP_CLIENT, help="The public client an MCP client logs in through (default: %(default)s)."
+    )
+    parser.add_argument(
+        "--callback-port",
+        type=int,
+        default=CALLBACK_PORT,
+        help="The port of the MCP client's callback on the person's machine: Claude Code's --callback-port "
+        "(default: %(default)s).",
+    )
     parser.add_argument("--user", default=getpass.getuser(), help="The person to log in as (default: your username).")
     parser.add_argument(
         "--password-file",
@@ -222,12 +279,16 @@ def main() -> None:
     try:
         env = read_env(args.admin_env)
         admin = Admin(args.keycloak, args.realm, env["KC_BOOTSTRAP_ADMIN_USERNAME"], env["KC_BOOTSTRAP_ADMIN_PASSWORD"])
-        print(f"Realm {args.realm}: {'made' if ensure_realm(admin) else 'kept'}. Issuer: {issuer}")
+        made = ensure_realm(admin)
+        lasting = f"a login lasting {SESSION_IDLE // 86400} days idle"
+        print(f"Realm {args.realm}: {'made' if made else 'kept'}, {lasting}. Issuer: {issuer}")
         scope_id, done = ensure_scope(admin, args.engine)
         print(f"Client scope {SCOPE} (audience {args.engine}): {done}, and a default scope of the realm's clients.")
         for client_id in args.client or CLIENTS:
             path, done = ensure_client(admin, client_id, scope_id, issuer)
             print(f"Client {client_id}: {done}. Its login is in {path}.")
+        done = ensure_mcp_client(admin, args.mcp_client, args.callback_port, scope_id)
+        print(f"Client {args.mcp_client}: {done}, public, with PKCE, back to port {args.callback_port}.")
         done = ensure_person(admin, args.user, args.password_file.expanduser(), args.reset_password)
         print(f"Person {args.user}: {done}. The password is in {args.password_file}.")
     except (SetupError, KeyError, OSError, httpx.HTTPError) as error:

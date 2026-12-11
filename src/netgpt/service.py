@@ -34,11 +34,11 @@ import uvicorn
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse
-from starlette.routing import Mount, Route
+from starlette.routing import BaseRoute, Mount, Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from netgpt.api import COOKIE, HEADERS, build_api
-from netgpt.auth import Access, Issuer, Refused
+from netgpt.auth import ENGINE_SCOPE, Access, Issuer, Refused
 from netgpt.engine import Engine
 from netgpt.inventory import Inventory
 from netgpt.server import ANSWER_HEADER, DEFAULT_MAX_ANSWER, asked_limit, build_server
@@ -63,6 +63,8 @@ def listen_address(value: str) -> tuple[str, int]:
 # The JSON-RPC error codes of a request the tools don't see: a login refused, and an answer limit that isn't one.
 LOGIN_REFUSED = -32001
 INVALID_REQUEST = -32600
+# Where an MCP client finds a protected resource's metadata (RFC 9728): this, then the resource's path.
+RESOURCE_METADATA = "/.well-known/oauth-protected-resource"
 
 
 def tools_refusal(message: str, status: int, code: int) -> JSONResponse:
@@ -77,16 +79,39 @@ def tools_refusal(message: str, status: int, code: int) -> JSONResponse:
     return response
 
 
+def resource_metadata(issuer: Issuer, path: str) -> Route:
+    """
+    The metadata of the tools at path (RFC 9728), at RESOURCE_METADATA + path, for anyone: which issuer an MCP client
+    logs in at to use them. Its resource is the tools' URL, the engine's audience and the path, as a client checks.
+    """
+    metadata: dict[str, object] = {
+        "resource": f"{issuer.audience}{path}",
+        "authorization_servers": [issuer.url],
+        "bearer_methods_supported": ["header"],
+        "resource_name": "NetGPT",
+    }
+    if issuer.scope:
+        metadata["scopes_supported"] = [issuer.scope]
+
+    async def describe(request: Request) -> JSONResponse:
+        return JSONResponse(metadata, headers=HEADERS)
+
+    return Route(f"{RESOURCE_METADATA}{path}", describe)
+
+
 class ToolsGate:
     """
     An ASGI app in front of the MCP tools. It passes on the requests access admits, and answers the rest 401 (or 503,
     when the issuer can't be asked), and a request whose answer limit (ANSWER_HEADER) isn't one 400, before the tools
-    see it, each as a JSON-RPC error that says why.
+    see it, each as a JSON-RPC error that says why. With metadata, the URL of the tools' resource metadata, a 401
+    names it, so an MCP client can find where to log in.
     """
 
-    def __init__(self, app: ASGIApp, access: Access) -> None:
+    def __init__(self, app: ASGIApp, access: Access, metadata: str | None = None, scope: str | None = None) -> None:
         self.app = app
         self.access = access
+        self.metadata = metadata
+        self.scope = scope
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
@@ -94,7 +119,16 @@ class ToolsGate:
             try:
                 await self.access.admit(request)
             except Refused as refused:
-                await tools_refusal(refused.message, refused.status, LOGIN_REFUSED)(scope, receive, send)
+                response = tools_refusal(refused.message, refused.status, LOGIN_REFUSED)
+                if refused.status == 401 and self.metadata is not None:
+                    challenge = f'Bearer resource_metadata="{self.metadata}"'
+                    if self.scope:
+                        challenge += f', scope="{self.scope}"'
+                    if "authorization" in request.headers:
+                        # A token was sent and refused: a client asks for a new one rather than giving up.
+                        challenge += ', error="invalid_token"'
+                    response.headers["WWW-Authenticate"] = challenge
+                await response(scope, receive, send)
                 return
             try:
                 asked_limit(request.headers, None)
@@ -114,8 +148,9 @@ def build_service(
     """
     The engine's API at /api/v1, and its MCP tools at /mcp and (with display) /mcp/display, for the token and the
     issuer's access tokens (one of them, or both), with the engine running (and polling, if it polls) as long as the
-    service runs. max_answer is the most tokens one tool
-    answer may have (build_server's), unless a client asks for its own in ANSWER_HEADER; the API sends whole tables.
+    service runs. With an issuer, each of the tools' endpoints has its resource metadata, which says where an MCP
+    client logs in. max_answer is the most tokens one tool answer may have (build_server's), unless a client asks for
+    its own in ANSWER_HEADER; the API sends whole tables.
     host is the address the service listens on: on loopback, the tools refuse a request that names any other host, so
     a page that rebinds its own name to 127.0.0.1 can't reach them.
     """
@@ -137,14 +172,15 @@ def build_service(
             yield
 
     tools = Access(token, issuer)
-    return Starlette(
-        routes=[
-            Mount("/api/v1", app=build_api(engine, Access(token, issuer, cookie=COOKIE))),
-            Route(MCP_PATH, endpoint=ToolsGate(faces[0], tools)),
-            Route(DISPLAY_PATH, endpoint=ToolsGate(faces[1], tools)),
-        ],
-        lifespan=running,
-    )
+    routes: list[BaseRoute] = [Mount("/api/v1", app=build_api(engine, Access(token, issuer, cookie=COOKIE)))]
+    for face, path in zip(faces, (MCP_PATH, DISPLAY_PATH)):
+        metadata = None
+        if issuer is not None:
+            # An MCP client that isn't let in finds where to log in from here.
+            routes.append(resource_metadata(issuer, path))
+            metadata = f"{issuer.audience}{RESOURCE_METADATA}{path}"
+        routes.append(Route(path, endpoint=ToolsGate(face, tools, metadata, issuer.scope if issuer else None)))
+    return Starlette(routes=routes, lifespan=running)
 
 
 def main() -> None:
@@ -193,6 +229,12 @@ def main() -> None:
         help="The audience the issuer's tokens must name: the engine's URL as the issuer knows it (default: the "
         "address --listen serves at, as http://HOST:PORT).",
     )
+    parser.add_argument(
+        "--scope",
+        default=ENGINE_SCOPE,
+        help="The scope an MCP client asks the issuer for, which the engine names in its resource metadata and its "
+        "401s; '' for none (default: %(default)s, which dev/keycloak.py makes).",
+    )
     parser.add_argument("--log-level", default="INFO", help="Logging level, written to stderr.")
     args = parser.parse_args()
     if args.inventory is None:
@@ -220,7 +262,7 @@ def main() -> None:
     if args.issuer:
         if urllib.parse.urlsplit(args.issuer).scheme not in ("http", "https"):
             parser.error(f"--issuer is the issuer's URL, http:// or https://, not {args.issuer!r}.")
-        issuer = Issuer(args.issuer, args.audience or where)
+        issuer = Issuer(args.issuer, args.audience or where, scope=args.scope or None)
         try:
             # Find out now if the issuer can't be reached, rather than at the first request.
             asyncio.run(issuer.check())

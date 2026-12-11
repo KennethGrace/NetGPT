@@ -26,7 +26,7 @@ from netgpt.auth import Issuer
 from netgpt.engine import Engine
 from netgpt.inventory import Inventory
 from netgpt.server import ANSWER_HEADER, INSTRUCTIONS
-from netgpt.service import DISPLAY_PATH, MCP_PATH, build_service, listen_address
+from netgpt.service import DISPLAY_PATH, MCP_PATH, RESOURCE_METADATA, build_service, listen_address
 from netgpt.statistics import Poller
 
 from fakes import FakeIssuer, FakePlatform
@@ -163,7 +163,10 @@ async def test_an_engine_with_an_issuer_takes_its_access_tokens_on_the_api_and_t
         assert expired.status_code == 401 and expired.json()["error"].startswith("The token has expired")
         for path in (MCP_PATH, DISPLAY_PATH):
             refused = client.post(path, json=TOOLS_LIST, headers=MCP_ACCEPT)
-            assert refused.status_code == 401 and refused.headers["www-authenticate"] == "Bearer"
+            assert refused.status_code == 401
+            assert refused.headers["www-authenticate"] == (
+                f'Bearer resource_metadata="{SERVED}{RESOURCE_METADATA}{path}", scope="netgpt-engine"'
+            )
             # In MCP's terms, so a client says why its call failed.
             assert refused.json() == {
                 "jsonrpc": "2.0",
@@ -173,6 +176,33 @@ async def test_an_engine_with_an_issuer_takes_its_access_tokens_on_the_api_and_t
     for path in (MCP_PATH, DISPLAY_PATH):
         async with mcp_client(service(), bearer, path) as tools:
             assert "list_devices" in {tool.name for tool in (await tools.list_tools()).tools}
+
+
+def test_each_of_the_tools_endpoints_says_where_an_mcp_client_logs_in(inventory: Inventory) -> None:
+    fake = FakeIssuer(audience=SERVED)
+    issuer = Issuer(fake.url, SERVED, transport=fake.transport)
+    service = build_service(Engine(inventory, platforms={"fake": FakePlatform}), None, issuer=issuer)
+    with TestClient(service, base_url=SERVED) as client:
+        for path in (MCP_PATH, DISPLAY_PATH):
+            # Public: a client reads it before it has logged in.
+            metadata = client.get(f"{RESOURCE_METADATA}{path}")
+            assert metadata.status_code == 200
+            assert metadata.json() == {
+                "resource": f"{SERVED}{path}",
+                "authorization_servers": [fake.url],
+                "bearer_methods_supported": ["header"],
+                "resource_name": "NetGPT",
+                # A client asks for this scope alone, rather than every one the issuer has.
+                "scopes_supported": ["netgpt-engine"],
+            }
+            # A token sent and refused says so, so the client asks for a new one.
+            stale = {**MCP_ACCEPT, "Authorization": f"Bearer {fake.mint(exp=1_000_000_000)}"}
+            expired = client.post(path, json=TOOLS_LIST, headers=stale)
+            assert expired.headers["www-authenticate"].endswith(', error="invalid_token"')
+    # An engine with no issuer has nowhere to send a client, and says nothing about one.
+    with TestClient(build_service(Engine(inventory, platforms={"fake": FakePlatform}), TOKEN), base_url=SERVED) as client:
+        assert client.get(f"{RESOURCE_METADATA}{MCP_PATH}").status_code == 404
+        assert client.post(MCP_PATH, json=TOOLS_LIST, headers=MCP_ACCEPT).headers["www-authenticate"] == "Bearer"
 
 
 def test_an_engine_whose_issuer_cant_be_reached_answers_503(inventory: Inventory) -> None:
