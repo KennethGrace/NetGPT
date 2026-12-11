@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "NetGPT",
-  "description": "Every record NetGPT sends outside itself, in the shape it sends them: the views the page's map draws, charts and the map's traffic, the records the tools return, and the API's refusals. Each record is under $defs, by name. Every property is always sent; one that can be empty is null then. A tool that asks several devices returns {\"items\": [records], \"errors\": [DeviceError]}, so one device's failure leaves the rest of the answer.",
+  "description": "Every record NetGPT sends outside itself, in the shape it sends them: the views the page's map draws, charts and the map's traffic, what changed in the devices' tables, the records the tools return, and the API's refusals. Each record is under $defs, by name. Every property is always sent; one that can be empty is null then. A tool that asks several devices returns {\"items\": [records], \"errors\": [DeviceError]}, so one device's failure leaves the rest of the answer. A table NetGPT keeps the history of (lldp_neighbors, interfaces, routes, bgp_sessions, ospf_neighbors, and ospf_interfaces) adds \"changes\": what changed lately in the rows asked for, oldest first, a sentence each.",
   "version": "0.5.0",
   "$defs": {
     "ArpEntry": {
@@ -253,6 +253,46 @@
       "title": "CableLoss",
       "type": "object"
     },
+    "Changes": {
+      "description": "What changed in the devices' tables over a window, from NetGPT's history of them, oldest first.",
+      "properties": {
+        "minutes": {
+          "description": "How far back the window reaches.",
+          "type": "number"
+        },
+        "begins": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When NetGPT's history of these tables begins, in seconds since the epoch, if inside the window: nothing before it is known. null when the history reaches back past the window."
+        },
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/TableChange"
+          },
+          "type": "array"
+        },
+        "gaps": {
+          "items": {
+            "$ref": "#/$defs/HistoryGap"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "minutes",
+        "begins",
+        "changes",
+        "gaps"
+      ],
+      "title": "Changes",
+      "type": "object"
+    },
     "Chart": {
       "description": "A few ports' rates over the last minutes, for the page to draw and keep up to date.",
       "properties": {
@@ -432,6 +472,23 @@
       "title": "DeviceInfo",
       "type": "object"
     },
+    "FieldChange": {
+      "description": "One field of a row that changed: what it was, and what it is.",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "before": {},
+        "after": {}
+      },
+      "required": [
+        "field",
+        "before",
+        "after"
+      ],
+      "title": "FieldChange",
+      "type": "object"
+    },
     "ForwardingPath": {
       "description": "The path packets take from a source to a destination, read from each device's routing table.",
       "properties": {
@@ -507,6 +564,41 @@
         "errors"
       ],
       "title": "ForwardingPath",
+      "type": "object"
+    },
+    "HistoryGap": {
+      "description": "A time NetGPT knows nothing of a device's tables. A change during it shows as one after it.",
+      "properties": {
+        "device": {
+          "type": "string"
+        },
+        "start": {
+          "description": "When it begins, in seconds since the epoch.",
+          "type": "number"
+        },
+        "end": {
+          "description": "When it ends: the first read after it, or the last that failed.",
+          "type": "number"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the device couldn't be read; null when NetGPT wasn't reading it."
+        }
+      },
+      "required": [
+        "device",
+        "start",
+        "end",
+        "error"
+      ],
+      "title": "HistoryGap",
       "type": "object"
     },
     "Hop": {
@@ -1277,6 +1369,13 @@
           },
           "type": "array"
         },
+        "changes": {
+          "description": "What changed in these rows over the last 15 minutes, oldest first, as NetGPT found reading the table every poll: each row that came, went, or changed, and when, in a sentence. Empty when nothing did, or when NetGPT keeps no history.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "mismatches": {
           "description": "For each network two of these routers share: each setting their ends disagree on, which keeps them from becoming neighbors, with how the other OSPF interfaces that aren't passive are set; and an end that is passive. Empty when every pair agrees.",
           "items": {
@@ -1288,6 +1387,7 @@
       "required": [
         "items",
         "errors",
+        "changes",
         "mismatches"
       ],
       "title": "OspfInterfaces",
@@ -1580,6 +1680,87 @@
         "preference"
       ],
       "title": "Route",
+      "type": "object"
+    },
+    "TableChange": {
+      "description": "One row of a device's table that came, went, or changed, as NetGPT's history of\nthe table found it: between the last time NetGPT read the table as it was before\n(earliest) and the first time it read it changed (latest).",
+      "properties": {
+        "device": {
+          "type": "string"
+        },
+        "table": {
+          "description": "The table, by the tool that reads it, such as ospf_neighbors.",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "added",
+            "removed",
+            "changed"
+          ],
+          "type": "string"
+        },
+        "row": {
+          "description": "What names the row, for example OSPF neighbor 10.0.0.2 on ethernet-1/1.0.",
+          "type": "string"
+        },
+        "earliest": {
+          "description": "The last time NetGPT read the row as it was before, in seconds since the epoch.",
+          "type": "number"
+        },
+        "latest": {
+          "description": "The first time NetGPT read it changed: the change came between earliest and latest.",
+          "type": "number"
+        },
+        "fields": {
+          "description": "Each field that changed, for a row that changed; empty for one that came or went.",
+          "items": {
+            "$ref": "#/$defs/FieldChange"
+          },
+          "type": "array"
+        },
+        "before": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The row as it was; null for a row that came."
+        },
+        "after": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The row as it is; null for a row that went."
+        },
+        "says": {
+          "description": "The change in a sentence.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "device",
+        "table",
+        "kind",
+        "row",
+        "earliest",
+        "latest",
+        "fields",
+        "before",
+        "after",
+        "says"
+      ],
+      "title": "TableChange",
       "type": "object"
     },
     "Topology": {

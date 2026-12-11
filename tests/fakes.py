@@ -389,6 +389,33 @@ class CabledPlatform(FakePlatform):
         return [port.model_copy(update={"out_packets": reads * 10_000, "in_packets": reads * arrived, "in_errors": reads * errors})]
 
 
+class ChangingPlatform(FakePlatform):
+    """
+    The fake platform, where leaf1 hears OSPF neighbor 10.0.0.2 (full) on ethernet-1/49.0
+    until a test sets changed. Then the neighbor is gone, and leaf1's default route goes
+    via 10.0.0.5 instead of 10.0.0.1. The other devices run no OSPF.
+    """
+
+    changed = False
+
+    async def ospf_neighbors(self) -> list[OspfNeighbor]:
+        if self.device.name == "broken":
+            raise PlatformError("broken: connection refused")
+        if self.device.name != "leaf1" or ChangingPlatform.changed:
+            return []
+        return [OspfNeighbor(
+            device="leaf1", network_instance="default", area="0.0.0.0", interface="ethernet-1/49.0", router_id="10.0.0.2",
+            state="full", uptime_seconds=int(time.time()) % 1000,
+        )]
+
+    async def routes(self, network_instance: str) -> list[Route]:
+        found = await super().routes(network_instance)
+        if self.device.name != "leaf1" or not ChangingPlatform.changed:
+            return found
+        moved = [NextHop(address="10.0.0.5")]
+        return [route.model_copy(update={"next_hops": moved}) if route.prefix == "0.0.0.0/0" else route for route in found]
+
+
 class QueuedPlatform(FakePlatform):
     """
     The fake platform with output queues, which counts each queue drop as an output

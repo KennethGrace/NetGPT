@@ -38,7 +38,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from netgpt.history import HISTORY
+from netgpt.history import HISTORY, Changes, Row, changes_in, duration
 from netgpt.inventory import Inventory, InventoryError
 from netgpt.platforms import PLATFORMS, Platform, PlatformError, UnsupportedError, connect
 from netgpt.primitives import CableLoss, DeviceError, InterfaceTraffic, QueueDrops, RecentLoss
@@ -116,15 +116,6 @@ def speed_name(bps: int | None) -> str | None:
         if bps >= size and bps % size == 0:
             return f"{bps // size}{unit}"
     return f"{bps}bps"
-
-
-def duration(seconds: float) -> str:
-    """A length of time as people say it: 15 minutes, 3 hours, 7 days."""
-    for name, size in (("day", 24 * 3600), ("hour", 3600), ("minute", 60)):
-        if seconds >= size and seconds % size == 0:
-            count = int(seconds // size)
-            return f"{count} {name}" + ("s" if count != 1 else "")
-    return f"{seconds / 60:g} minutes"
 
 
 def per(step: int | None) -> str:
@@ -523,6 +514,31 @@ class Poller:
     def reach(self) -> float:
         """How far back, in seconds, statistics reach: as far as the store keeps anything."""
         return self.store.reach
+
+    def now(self) -> float:
+        """The time on the poller's clock, which stamps everything it keeps."""
+        return self._clock()
+
+    async def changes(
+        self,
+        devices: Sequence[str] | None,
+        minutes: float,
+        tables: Sequence[str] | None = None,
+        keep: Callable[[Row], bool] | None = None,
+    ) -> Changes:
+        """
+        What changed in the tables over the last minutes, as far back as the store keeps
+        them, on the devices and tables named (or every one), narrowed to the rows keep
+        takes, with the gaps in what is known. Raises StoreError if the store can't say.
+        """
+        seconds = min(minutes * 60, self.store.history_reach)
+        now = self._clock()
+        since = now - seconds
+        found = await self.store.snapshots(since, devices=devices, tables=tables)
+        changes, gaps = changes_in(found, since, LONGEST_GAP * self.interval, keep)
+        # Nothing kept yet is a history that begins now.
+        begins = min((kept.at for kept in found), default=now)
+        return Changes(minutes=seconds / 60, begins=begins if begins > since else None, changes=changes, gaps=gaps)
 
     async def summary(self, device: str, port: str, since: float, step: int | None) -> InterfaceTraffic | None:
         """One port's traffic since a moment, read in a step: None until there are two polls to compare after it."""

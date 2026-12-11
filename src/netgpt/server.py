@@ -37,7 +37,7 @@ from netgpt.engine import MAX_SHOW_CHARACTERS, Engine, RequestError
 from netgpt.filters import FilterError
 from netgpt.forwarding import ForwardingPath, TraceError
 from netgpt.guard import GuardError
-from netgpt.history import HISTORY_HELP
+from netgpt.history import HISTORY, HISTORY_HELP, RECENT_CHANGES, Changes, describe_changes
 from netgpt.inventory import Inventory, InventoryError
 from netgpt.platforms import PlatformError
 from netgpt.primitives import (
@@ -54,6 +54,7 @@ from netgpt.primitives import (
     OspfNeighbor,
     PingResult,
     Route,
+    TableAnswer,
 )
 from netgpt.roles import CALLER_SCOPE, COMMANDS, Caller
 from netgpt.statistics import (
@@ -84,6 +85,13 @@ sends and receives, now, on average, and at its busiest, how busy it is as a sha
 errors, discards, and link flaps counted, which output queues dropped packets for lack of room, and on a
 cable between two devices NetGPT polls, how many packets one end sent that the other never counted
 arriving, over a window that reaches back as far as {reach}.
+"""
+
+HISTORY_INSTRUCTIONS = """\
+NetGPT reads the devices' tables every {interval:g} seconds too, and keeps what changed in them. The answers of
+lldp_neighbors, interfaces, routes, bgp_sessions, ospf_neighbors, and ospf_interfaces say under changes what
+changed in the rows asked for over the last {recent}: a neighbor that went (and so isn't listed), a route
+that moved, a setting that changed, and when. changes says the same over any window, back as far as {reach}.
 """
 
 DISPLAY_INSTRUCTIONS = """\
@@ -290,6 +298,13 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
     instructions = (
         INSTRUCTIONS
         + (STATISTICS_INSTRUCTIONS.format(interval=statistics.interval, reach=duration(statistics.reach)) if statistics else "")
+        + (
+            HISTORY_INSTRUCTIONS.format(
+                interval=statistics.interval, recent=duration(RECENT_CHANGES), reach=duration(statistics.store.history_reach)
+            )
+            if statistics is not None and statistics.history
+            else ""
+        )
         + (DISPLAY_INSTRUCTIONS if display else "")
         + (CHART_INSTRUCTIONS if display and statistics else "")
     )
@@ -347,7 +362,7 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
             )
 
     @server.tool(annotations=READ_ONLY)
-    async def lldp_neighbors(devices: DeviceNames = None, interface: Ports = None) -> Collection[LldpNeighbor]:
+    async def lldp_neighbors(devices: DeviceNames = None, interface: Ports = None) -> TableAnswer[LldpNeighbor]:
         """
         Return every device's LLDP adjacencies: which interface is cabled to which remote system and port.
         One call covers every device; name devices only to leave the others out.
@@ -369,7 +384,7 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
             Field(description="Only the interfaces on these: an address (the interface whose network holds it, "
                   "such as a host's gateway) or a network (192.0.2.0/24)."),
         ] = None,
-    ) -> Collection[Interface]:
+    ) -> TableAnswer[Interface]:
         """
         Return each device's logical interfaces: the network instance (VRF or bridge) each is in,
         whether it routes or bridges, its IPv4 and IPv6 addresses, whether it is up, and the aggregate
@@ -454,7 +469,7 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
             Field(description="Only routes from these protocols, as the device names them or by their start: ospf, "
                   "bgp, static, direct, local."),
         ] = None,
-    ) -> Collection[Route]:
+    ) -> TableAnswer[Route]:
         """
         Return every device's routes in one network instance (VRF): IPv4, and IPv6 where the platform reads it.
         To see how a device reaches an address or network, give it as destination.
@@ -469,7 +484,7 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
             ))
 
     @server.tool(annotations=READ_ONLY)
-    async def bgp_sessions(devices: DeviceNames = None) -> Collection[BgpSession]:
+    async def bgp_sessions(devices: DeviceNames = None) -> TableAnswer[BgpSession]:
         """
         Return every device's BGP sessions, in every network instance: the peer's address and AS, the local
         address and AS the session uses, its state, the last error, the address families it carries, and
@@ -482,7 +497,7 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
         ))
 
     @server.tool(annotations=READ_ONLY)
-    async def ospf_neighbors(devices: DeviceNames = None) -> Collection[OspfNeighbor]:
+    async def ospf_neighbors(devices: DeviceNames = None) -> TableAnswer[OspfNeighbor]:
         """
         Return every device's OSPF neighbors: the interface and area each is heard on, its router ID and
         address, and the adjacency's state. Only a full adjacency exchanges routes. A neighbor that should be
@@ -544,6 +559,45 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
                     f"It holds {len(found.items):,} ports: {by_device(found.items)}. Ask again for less, with interface "
                     "or fewer devices."
                 ))
+
+    if statistics is not None and statistics.history:
+
+        @server.tool(
+            name="changes",
+            annotations=READ_ONLY,
+            description=(
+                "Say what changed in the devices' tables over the last minutes, from the history NetGPT keeps by reading "
+                f"them every {statistics.interval:g} seconds: each LLDP neighbor, interface, route, BGP session, OSPF "
+                "neighbor, and OSPF interface that came, went, or changed, which fields changed from what to what, "
+                "and when (between two of NetGPT's reads), oldest first, with any time a device couldn't be read. Use "
+                "it to find what changed before or when a problem began. It looks back as far as "
+                f"{duration(statistics.store.history_reach)}. One call covers every device; name devices only to leave "
+                "the others out."
+            ),
+        )
+        async def changes(
+            devices: DeviceNames = None,
+            minutes: Minutes = 60,
+            tables: Annotated[
+                list[str] | None,
+                BeforeValidator(as_filter),
+                Field(description=f"Only these tables: some of {', '.join(HISTORY)}. Leave it out for every one."),
+            ] = None,
+        ) -> Annotated[CallToolResult, Changes]:
+            with answered():
+                found = await engine.changes(devices, minutes, tables)
+            told = describe_changes(found, statistics.now())
+            most = limit()
+            if most is not None and tokens_in(told) > most:
+                raise ToolError(
+                    f"The answer is about {tokens_in(told):,} tokens, more than the {most:,} one answer may have here, so "
+                    f"none of it was sent. It holds {len(found.changes):,} changes: by device, "
+                    f"{tally(change.device for change in found.changes)}; by table, "
+                    f"{tally(change.table for change in found.changes)}. Ask again for less, with fewer minutes, "
+                    "tables, or devices."
+                )
+            # The model reads the changes in sentences; a client that wants the records has them as structured content.
+            return CallToolResult(content=[TextContent(type="text", text=told)], structured_content=found.model_dump(mode="json"))
 
     @server.tool(annotations=READ_ONLY)
     async def topology(

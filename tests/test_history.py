@@ -5,8 +5,14 @@ tells one read from another, and how two snapshots of a table differ.
 
 from __future__ import annotations
 
-from netgpt.history import differences, digest, stable
-from netgpt.primitives import LldpNeighbor, NextHop, OspfNeighbor, Route
+from collections.abc import Sequence
+
+from pydantic import BaseModel
+
+from netgpt.history import (
+    Changes, HistoryGap, Snapshot, ago, change_lines, changes_in, clock, describe_changes, differences, digest, stable,
+)
+from netgpt.primitives import Interface, LldpNeighbor, NextHop, OspfInterface, OspfNeighbor, Route
 
 
 def route(prefix: str, protocol: str = "ospfv2", via: str | list[str] = "10.0.0.1", metric: int = 10) -> Route:
@@ -76,3 +82,130 @@ def test_a_neighbor_heard_on_a_port_is_named_by_its_whole_row_so_another_one_the
 def test_a_table_that_reads_the_same_has_no_differences() -> None:
     rows = stable("ospf_neighbors", [neighbor()])
     assert differences("ospf_neighbors", rows, stable("ospf_neighbors", [neighbor(dead=12, uptime=4000)])) == []
+
+
+def snapshot(table: str, at: float, seen: float, rows: Sequence[BaseModel] | str, device: str = "hq-core") -> Snapshot:
+    """A snapshot of a table as a store gives it: its rows, or the error its device failed with."""
+    if isinstance(rows, str):
+        return Snapshot(device, table, at, seen, None, None, rows)
+    kept = stable(table, rows)
+    return Snapshot(device, table, at, seen, digest(kept), kept)
+
+
+def test_a_neighbor_that_went_is_a_change_between_the_last_read_with_it_and_the_first_without() -> None:
+    found, gaps = changes_in(
+        [snapshot("ospf_neighbors", 0, 60, [neighbor()]), snapshot("ospf_neighbors", 90, 150, [])], since=0, longest=90
+    )
+    assert gaps == []
+    [change] = found
+    assert (change.kind, change.row, change.earliest, change.latest) == (
+        "removed", "OSPF neighbor 10.0.0.2 on ethernet-1/1.0", 60, 90
+    )
+    assert change.says == "hq-core's OSPF neighbor 10.0.0.2 on ethernet-1/1.0 is gone; it was full"
+    assert change.before is not None and change.before["state"] == "full" and change.after is None
+
+
+def test_a_change_before_the_window_isnt_told_and_the_table_it_left_is_where_the_window_begins() -> None:
+    snapshots = [
+        snapshot("ospf_neighbors", 0, 30, [neighbor()]),
+        snapshot("ospf_neighbors", 60, 90, [neighbor(state="init")]),
+        snapshot("ospf_neighbors", 120, 120, [neighbor()]),
+    ]
+    found, _ = changes_in(snapshots, since=90, longest=90)
+    assert [(change.latest, [field.field for field in change.fields], change.says) for change in found] == [
+        (120, ["state"], "hq-core's OSPF neighbor 10.0.0.2 on ethernet-1/1.0 changed: state from init to full"),
+    ]
+
+
+def test_a_device_that_couldn_t_be_read_is_a_gap_and_a_change_across_it_is_told_once() -> None:
+    refused = "hq-core: connection refused"
+    snapshots = [
+        snapshot("ospf_neighbors", 0, 0, [neighbor()]),
+        snapshot("ospf_neighbors", 30, 60, refused),
+        snapshot("ospf_neighbors", 90, 90, []),
+        snapshot("routes", 0, 0, [route("10.1.0.0/24")]),
+        snapshot("routes", 30, 60, refused),
+        snapshot("routes", 90, 90, [route("10.1.0.0/24")]),
+    ]
+    found, gaps = changes_in(snapshots, since=0, longest=90)
+    # The neighbor went some time between the last read before the gap and the first after it.
+    assert [(change.table, change.kind, change.earliest, change.latest) for change in found] == [
+        ("ospf_neighbors", "removed", 0, 90)
+    ]
+    # One gap for the device, however many of its tables it left a hole in.
+    assert gaps == [HistoryGap(device="hq-core", start=30, end=60, error=refused)]
+
+
+def test_a_time_nothing_was_read_is_a_gap_even_when_nothing_changed() -> None:
+    snapshots = [snapshot("ospf_neighbors", 0, 30, [neighbor()]), snapshot("ospf_neighbors", 600, 630, [neighbor(uptime=1830)])]
+    found, gaps = changes_in(snapshots, since=0, longest=90)
+    assert (found, gaps) == ([], [HistoryGap(device="hq-core", start=30, end=600, error=None)])
+
+
+def test_a_question_s_filter_keeps_the_changes_to_the_rows_it_is_about() -> None:
+    snapshots = [
+        snapshot("routes", 0, 0, [route("10.1.0.0/24"), route("10.2.0.0/24")]),
+        snapshot("routes", 30, 30, [route("10.1.0.0/24", metric=20), route("10.2.0.0/24", metric=20)]),
+    ]
+    found, _ = changes_in(snapshots, since=0, keep=lambda row: row["prefix"] == "10.2.0.0/24")
+    assert [change.row for change in found] == ["ospfv2 route to 10.2.0.0/24"]
+
+
+def test_each_kind_of_change_is_told_in_a_sentence() -> None:
+    def ospf(authentication: str | None, keychain: str | None) -> OspfInterface:
+        return OspfInterface(
+            device="ops-core", network_instance="default", area="0.0.0.0", interface="ethernet-1/2.0", cost=10,
+            authentication=authentication, keychain=keychain,
+        )
+
+    def interface(name: str) -> Interface:
+        return Interface(device="hq-core", name=name, network_instance="default", mode="routed",
+                         addresses=["10.0.0.1/31"], oper_state="up")
+
+    snapshots = [
+        snapshot("interfaces", 0, 0, [interface("ethernet-1/1.0")]),
+        snapshot("interfaces", 30, 30, [interface("ethernet-1/1.0"), interface("ethernet-1/3.0")]),
+        snapshot("ospf_interfaces", 0, 0, [ospf(None, None)], device="ops-core"),
+        snapshot("ospf_interfaces", 30, 30, [ospf("md5", "ospf-key")], device="ops-core"),
+        snapshot("routes", 0, 0, [route("10.2.0.0/24")]),
+        snapshot("routes", 30, 30, [Route(device="hq-core", network_instance="default", prefix="10.2.0.0/24",
+                                          protocol="ospfv2", metric=30,
+                                          next_hops=[NextHop(address="10.0.0.5", interface="ethernet-1/2.0")])]),
+    ]
+    found, _ = changes_in(snapshots, since=0)
+    assert [change.says for change in found] == [
+        "hq-core's interface ethernet-1/3.0 appeared: up, 10.0.0.1/31",
+        "ops-core's OSPF interface ethernet-1/2.0 changed: authentication from none to md5; keychain from none to ospf-key",
+        "hq-core's ospfv2 route to 10.2.0.0/24 changed: next_hops from via 10.0.0.1 to via 10.0.0.5 on ethernet-1/2.0; "
+        "metric from 10 to 30",
+    ]
+
+
+def test_the_model_reads_when_each_change_was_on_utc_s_clock_and_how_long_ago() -> None:
+    noon = 1_798_804_800.0  # 2027-01-01 12:00:00 UTC
+    found, _ = changes_in(
+        [snapshot("ospf_neighbors", noon - 600, noon - 300, [neighbor()]), snapshot("ospf_neighbors", noon - 270, noon, [])],
+        since=noon - 900,
+    )
+    assert change_lines(found, now=noon) == [
+        "4 minutes ago (between 11:55:00 and 11:55:30 UTC): hq-core's OSPF neighbor 10.0.0.2 on ethernet-1/1.0 is gone; it "
+        "was full."
+    ]
+    assert (ago(30), ago(90 * 60), ago(3 * 3600), ago(3 * 86400)) == (
+        "less than a minute ago", "90 minutes ago", "3 hours ago", "3 days ago"
+    )
+    assert clock(noon - 86400, noon) == "2026-12-31 12:00:00"
+
+
+def test_the_changes_tool_says_when_the_history_begins_and_when_nothing_changed() -> None:
+    noon = 1_798_804_800.0
+    told = describe_changes(Changes(minutes=60, begins=noon - 600, changes=[], gaps=[
+        HistoryGap(device="hq-core", start=noon - 300, end=noon - 240, error="hq-core: connection refused"),
+        HistoryGap(device="ops-core", start=noon - 300, end=noon - 240, error="hq-core: connection refused"),
+    ]), now=noon)
+    assert told.splitlines() == [
+        "NetGPT's history of these tables begins 10 minutes ago (11:50:00 UTC): nothing before it is known.",
+        "Nothing changed in these tables over the last hour.",
+        "hq-core, ops-core couldn't be read from 11:55:00 to 11:56:00 UTC (hq-core: connection refused), so a change "
+        "then shows as one after it.",
+    ]

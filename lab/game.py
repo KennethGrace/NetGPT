@@ -7,16 +7,20 @@ versions of NetGPT, can be compared.
 The model runs here, through netgpt-chat's tool loop, with a fresh conversation each
 round and no map to draw on. Each round polls the interface counters from its start,
 as netgpt-chat does (every 30 seconds unless --poll-interval says otherwise), so the
-model has interface_traffic. A fault only the counters show (a cable that loses
-packets) runs for COUNTED seconds before the question, so they have something to say,
-and it is made beneath the routers' network OS, which needs the docker group (see
-gremlin.in_container). Run it from the repository root with the lab deployed:
+model has interface_traffic. Each poll reads the tables too, from before the break,
+so the model can see what the break changed (the table tools' changes, and the changes
+tool); --no-history plays without that, and the scoreboard keeps the two apart. A
+fault only the counters show (a cable that loses packets) runs for COUNTED seconds
+before the question, so they have something to say, and it is made beneath the
+routers' network OS, which needs the docker group (see gremlin.in_container). Run it
+from the repository root with the lab deployed:
 
     python lab/game.py --model gemma4:26b-mlx --ollama http://HOST:11434    # each fault once, in random order
     python lab/game.py --model ... --faults loop blackhole --rounds 3
     python lab/game.py --lab wan --model ...                                # OSPF faults in the WAN lab
     python lab/game.py --lab wan --pairs --model ...                        # two faults at once
     python lab/game.py --lab wan --anywhere --model ...                     # each fault in a random one of its places
+    python lab/game.py --lab wan --no-history --model ...                   # without what changed since before the break
     python lab/game.py --scoreboard                                         # add --answers to read them
     python lab/game.py --rejudge --model ... --ollama ...                   # judge every round again
 
@@ -420,7 +424,9 @@ async def play(args: argparse.Namespace) -> None:
             faults = gremlin.place(lab, names, args.anywhere)
             print(f"\nRound {number} of {len(breaks)}: {gremlin.complaint(faults)}", flush=True)
             # Each round polls from its start, so what a round's fault did to the counters isn't in the next round's.
-            poller = Poller(inventory, interval=args.poll_interval) if args.poll_interval else None
+            # It reads the tables from its start too, before the break, so with history the model can see what the
+            # break changed.
+            poller = Poller(inventory, interval=args.poll_interval, history=args.history) if args.poll_interval else None
             server = build_server(Engine(inventory, statistics=poller), max_answer=answer_limit(args.context))
             async with Client(server) as client:
                 chat = Chat(client, http, args.model, {"num_ctx": args.context}, think=think,
@@ -431,6 +437,9 @@ async def play(args: argparse.Namespace) -> None:
             await judge_round(http, args.judge or args.model, record)
             record.update(model=args.model, think=think, max_rounds=args.max_rounds, version=version,
                           poll_interval=args.poll_interval or None)
+            # Rounds before the model could read the history have no field.
+            if poller is not None:
+                record["history"] = args.history
             # Rounds before notes were kept have no field: they were stripped. A chat whose model answered its
             # notes with a blank turn dropped them for the rest of the game.
             record["notes"] = "kept" if chat.keep_notes else ("dropped" if args.keep_notes else "stripped")
@@ -494,6 +503,9 @@ def table(lab: Lab, records: list[dict[str, Any]]) -> None:
         model = record["model"] + {"kept": " +notes", "dropped": " +notes, dropped"}.get(record.get("notes"), "")
         if record.get("poll_interval"):
             model += f" +polled {record['poll_interval']:g}s"
+        # And so is one that could read what changed in the tables since before the break.
+        if record.get("history"):
+            model += " +history"
         key = (model, record["version"], record["max_rounds"], bool(record.get("anywhere")))
         groups.setdefault(key, []).append(record)
     # Pairs the lab plays now, and any it played before.
@@ -548,6 +560,11 @@ def main() -> None:
         "--poll-interval", type=float, default=DEFAULT_INTERVAL,
         help="Seconds between polls of the interface counters, which interface_traffic reads; 0 doesn't poll, and offers "
         "no interface_traffic (default: %(default)s, as netgpt-chat).",
+    )
+    parser.add_argument(
+        "--history", action=argparse.BooleanOptionalAction, default=True,
+        help="Read the tables while polling, from before each break, so the model can ask what changed (default: "
+        "%(default)s, as netgpt-chat). Rounds played with and without it are kept apart on the scoreboard.",
     )
     parser.add_argument("--timeout", type=float, default=900.0, help="Seconds to wait for Ollama (default: %(default)s).")
     parser.add_argument("--inventory", type=Path, help="The lab's inventory (default: the lab's own).")

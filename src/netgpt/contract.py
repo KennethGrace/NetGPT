@@ -3,8 +3,8 @@ The contract module names the records NetGPT sends outside itself, and writes
 their JSON Schema: one document that other repositories (xspace, say) read
 instead of NetGPT's Python.
 
-The records are the views the page's map draws, charts and the map's traffic, and
-the primitives the tools return. The schema is written from the pydantic models
+The records are the views the page's map draws, charts and the map's traffic, what
+changed in the devices' tables, and the primitives the tools return. The schema is written from the pydantic models
 that make them, in the shape NetGPT sends them, so it can't say anything the code
 doesn't. schema/netgpt.schema.json is the repository's copy, and a test fails when
 it and the code differ, so a change to the contract shows up in a diff. The
@@ -25,6 +25,7 @@ from pydantic_core import core_schema
 from netgpt import __version__
 from netgpt.api import Refusal
 from netgpt.forwarding import ForwardingPath
+from netgpt.history import Changes
 from netgpt.primitives import (
     ArpEntry,
     BgpSession,
@@ -51,6 +52,8 @@ DIALECT = "https://json-schema.org/draft/2020-12/schema"
 VIEWS: tuple[type[BaseModel], ...] = (View, Topology, ForwardingPath)
 # What the page charts, and the traffic the map draws on its links.
 STATISTICS: tuple[type[BaseModel], ...] = (Chart, Traffic)
+# What changed in the devices' tables, from the history the poller keeps.
+HISTORY: tuple[type[BaseModel], ...] = (Changes,)
 # What the API answers when it won't answer with a record.
 REFUSALS: tuple[type[BaseModel], ...] = (Refusal,)
 # What the tools return, by layer, as netgpt.primitives groups them.
@@ -58,13 +61,16 @@ PRIMITIVES: tuple[type[BaseModel], ...] = (
     DeviceInfo, DeviceError, CommandOutput, LldpNeighbor, Interface, InterfaceTraffic, MacEntry, ArpEntry, Route,
     BgpSession, OspfInterface, OspfInterfaces, OspfNeighbor, PingResult,
 )
-RECORDS = VIEWS + STATISTICS + REFUSALS + PRIMITIVES
+RECORDS = VIEWS + STATISTICS + HISTORY + REFUSALS + PRIMITIVES
 
 DESCRIPTION = (
     "Every record NetGPT sends outside itself, in the shape it sends them: the views the page's map draws, charts and "
-    "the map's traffic, the records the tools return, and the API's refusals. Each record is under $defs, by name. "
-    "Every property is always sent; one that can be empty is null then. A tool that asks several devices returns "
-    '{"items": [records], "errors": [DeviceError]}, so one device\'s failure leaves the rest of the answer.'
+    "the map's traffic, what changed in the devices' tables, the records the tools return, and the API's refusals. "
+    "Each record is under $defs, by name. Every property is always sent; one that can be empty is null then. A tool "
+    'that asks several devices returns {"items": [records], "errors": [DeviceError]}, so one device\'s failure leaves '
+    "the rest of the answer. A table NetGPT keeps the history of (lldp_neighbors, interfaces, routes, bgp_sessions, "
+    'ospf_neighbors, and ospf_interfaces) adds "changes": what changed lately in the rows asked for, oldest first, '
+    "a sentence each."
 )
 
 

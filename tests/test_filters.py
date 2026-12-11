@@ -11,7 +11,9 @@ import ipaddress
 import pytest
 
 from netgpt.engine import Engine
-from netgpt.filters import FilterError, forwarding, has_mac, mac_parts, networks, on_networks, on_port, ports
+from netgpt.filters import (
+    FilterError, forwarding, forwarding_changes, has_mac, mac_parts, networks, on_networks, on_port, ports,
+)
 from netgpt.inventory import Inventory, InventoryError
 from netgpt.primitives import NextHop, Route
 
@@ -165,3 +167,21 @@ async def test_a_filter_is_refused_before_any_device_is_asked(nexus: Engine, inv
     with pytest.raises(FilterError):
         await Engine(inventory, platforms={"fake": FakePlatform}).arp_table(mac=["not a mac"])
     assert table_reads == []
+
+
+def test_a_change_to_a_route_counts_for_a_destination_where_the_route_would_forward_it() -> None:
+    def row(prefix: str) -> dict[str, str]:
+        return {"device": "core1", "prefix": prefix}
+
+    now = [
+        Route(device="core1", network_instance="default", prefix=prefix, protocol="static")
+        for prefix in ("0.0.0.0/0", "10.1.0.0/16")
+    ]
+    bears = forwarding_changes(now, networks(["10.1.2.3"]))
+    # The /16 forwards it now, so the default route's change doesn't bear on it, and the /16's does.
+    assert (bears(row("0.0.0.0/0")), bears(row("10.1.0.0/16"))) == (False, True)
+    # A /24 that went was longer than any route left, so it forwarded the address before: its going counts.
+    assert bears(row("10.1.2.0/24")) and not bears(row("10.2.0.0/16"))
+    # So do routes inside a network asked about, and every change when none is.
+    assert forwarding_changes(now, networks(["10.1.0.0/16"]))(row("10.1.9.0/24"))
+    assert forwarding_changes(now, None)(row("10.9.0.0/16"))

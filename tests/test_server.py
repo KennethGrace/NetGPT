@@ -18,7 +18,7 @@ from netgpt.primitives import PingResult
 from netgpt.server import ANSWER_HEADER, asked_limit, build_server
 from netgpt.statistics import Poller
 
-from fakes import FakePlatform
+from fakes import ChangingPlatform, FakePlatform
 
 
 @pytest.mark.anyio
@@ -334,3 +334,82 @@ def test_an_answer_limit_asked_for_is_a_whole_number_of_tokens_and_zero_is_none(
     for wrong in ("", "-5", "8k", "1e4", "\u0663"):
         with pytest.raises(ValueError, match=ANSWER_HEADER):
             asked_limit({ANSWER_HEADER: wrong}, 20_000)
+
+
+async def changed_engine(inventory: Inventory) -> tuple[Engine, Poller]:
+    """
+    An engine whose poller polled the changing platform at 1000, before leaf1's OSPF neighbor went and its default
+    route moved, and again at 1030, after. Its clock stays at 1030.
+    """
+    ChangingPlatform.changed = False
+    poller = Poller(inventory, platforms={"fake": ChangingPlatform}, interval=30, clock=lambda: now[0])
+    now = [1000.0]
+    await poller.poll()
+    ChangingPlatform.changed = True
+    now[0] = 1030.0
+    await poller.poll()
+    return Engine(inventory, platforms={"fake": ChangingPlatform}, statistics=poller), poller
+
+
+@pytest.mark.anyio
+async def test_a_table_s_answer_says_what_changed_lately_in_the_rows_asked_for(
+    inventory: Inventory, counter_reads: dict[str, int]
+) -> None:
+    engine, _ = await changed_engine(inventory)
+    async with Client(build_server(engine)) as client:
+        assert "keeps what changed in them" in (client.instructions or "")
+        neighbors = (await client.call_tool("ospf_neighbors", {})).structured_content
+        toward = (await client.call_tool("routes", {"destination": "203.0.113.5"})).structured_content
+        hosts = (await client.call_tool("routes", {"destination": "198.51.100.8/30"})).structured_content
+        lldp = (await client.call_tool("lldp_neighbors", {})).structured_content
+    # The neighbor that went isn't among the items: only changes says it was there.
+    assert neighbors["items"] == []
+    assert neighbors["changes"] == [
+        "less than a minute ago (between 00:16:40 and 00:17:10 UTC): leaf1's OSPF neighbor 10.0.0.2 on ethernet-1/49.0 "
+        "is gone; it was full."
+    ]
+    # The default route carries traffic toward any address; the hosts' network's own route didn't change.
+    assert toward["changes"] == [
+        "less than a minute ago (between 00:16:40 and 00:17:10 UTC): leaf1's static route to 0.0.0.0/0 changed: "
+        "next_hops from via 10.0.0.1 to via 10.0.0.5."
+    ]
+    assert (hosts["changes"], lldp["changes"]) == ([], [])
+
+
+@pytest.mark.anyio
+async def test_the_changes_tool_tells_the_model_what_changed_and_gives_a_client_the_records(
+    inventory: Inventory, counter_reads: dict[str, int]
+) -> None:
+    engine, _ = await changed_engine(inventory)
+    async with Client(build_server(engine)) as client:
+        result = await client.call_tool("changes", {"minutes": 10})
+        only = await client.call_tool("changes", {"devices": ["leaf2"], "tables": "routes"})
+        refused = await client.call_tool("changes", {"tables": ["arp_table"]})
+    assert result.content[0].text.splitlines() == [
+        "NetGPT's history of these tables begins less than a minute ago (00:16:40 UTC): nothing before it is known.",
+        "What changed in these tables over the last 10 minutes, oldest first:",
+        "- less than a minute ago (between 00:16:40 and 00:17:10 UTC): leaf1's OSPF neighbor 10.0.0.2 on "
+        "ethernet-1/49.0 is gone; it was full.",
+        "- less than a minute ago (between 00:16:40 and 00:17:10 UTC): leaf1's static route to 0.0.0.0/0 changed: "
+        "next_hops from via 10.0.0.1 to via 10.0.0.5.",
+    ]
+    found = result.structured_content
+    assert [(change["device"], change["table"], change["kind"]) for change in found["changes"]] == [
+        ("leaf1", "ospf_neighbors", "removed"),
+        ("leaf1", "routes", "changed"),
+    ]
+    assert "Nothing changed in these tables over the last hour." in only.content[0].text
+    assert refused.is_error and "not of arp_table" in refused.content[0].text
+
+
+@pytest.mark.anyio
+async def test_a_server_whose_poller_keeps_no_history_offers_no_changes_and_its_tables_say_none(
+    inventory: Inventory, counter_reads: dict[str, int]
+) -> None:
+    poller = Poller(inventory, platforms={"fake": ChangingPlatform}, interval=30, history=False)
+    async with Client(build_server(Engine(inventory, platforms={"fake": ChangingPlatform}, statistics=poller))) as client:
+        offered = {tool.name for tool in (await client.list_tools()).tools}
+        routes = (await client.call_tool("routes", {})).structured_content
+        instructions = client.instructions or ""
+    assert "changes" not in offered and "interface_traffic" in offered
+    assert routes["changes"] == [] and "keeps what changed" not in instructions

@@ -19,7 +19,7 @@ def published() -> dict[str, Any]:
 
 
 def check(record: str, value: object, shape: str = "one") -> None:
-    """Fail unless the value is the record (or a list or collection of them) as the published schema has it."""
+    """Fail unless the value is the record (or a list, collection, or table of them) as the published schema has it."""
     defs = published()["$defs"]
     assert record in defs, f"{record} is not in the contract"
     one = {"$ref": f"#/$defs/{record}"}
@@ -33,6 +33,16 @@ def check(record: str, value: object, shape: str = "one") -> None:
                 "errors": {"type": "array", "items": {"$ref": "#/$defs/DeviceError"}},
             },
             "required": ["items", "errors"],
+        },
+        # A table NetGPT keeps the history of: a collection, and what changed lately in its rows.
+        "table": {
+            "type": "object",
+            "properties": {
+                "items": {"type": "array", "items": one},
+                "errors": {"type": "array", "items": {"$ref": "#/$defs/DeviceError"}},
+                "changes": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["items", "errors", "changes"],
         },
     }[shape]
     errors = sorted(Draft202012Validator({**expected, "$defs": defs}).iter_errors(value), key=str)

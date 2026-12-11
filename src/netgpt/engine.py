@@ -5,7 +5,8 @@ keeping each device's failure beside the others' answers; merges the tables into
 one graph at layer 2, at layer 3, or as OSPF sees it; walks forwarding paths
 through the routing tables; makes views of the graph; runs read-only commands and
 pings within the inventory's limits; and owns the poller whose counters give each
-port's traffic.
+port's traffic, and whose history of the tables says what changed in them: each
+table's answer says what changed lately in the rows asked for.
 
 A device's answer can be shared (SharedReads): kept for a while, and handed to
 every request that asks within it. A face that serves frontends redrawing every
@@ -34,6 +35,7 @@ import icmplib
 from netgpt import filters
 from netgpt.forwarding import ForwardingPath, trace_path
 from netgpt.guard import GuardError
+from netgpt.history import HISTORY, RECENT_CHANGES, Changes, Row, change_lines
 from netgpt.inventory import Inventory, InventoryError
 from netgpt.platforms import PLATFORMS, Platform, PlatformError, platform_for
 from netgpt.platforms import connect as connect_to
@@ -54,9 +56,11 @@ from netgpt.primitives import (
     OspfNeighbor,
     PingResult,
     Route,
+    TableAnswer,
 )
 from netgpt.roles import ASKING, COMMANDS_LOG, OPERATOR, Caller
 from netgpt.statistics import Chart, ChartError, Metric, Poller
+from netgpt.store import StoreError
 from netgpt.topology import (
     Layer, PlaneChoice, Topology, build_l3, build_ospf, build_topology, cables, ospf_mismatches, port_of,
 )
@@ -251,18 +255,23 @@ class Engine:
 
     async def lldp_neighbors(
         self, devices: list[str] | None = None, interface: list[str] | None = None
-    ) -> Collection[LldpNeighbor]:
+    ) -> TableAnswer[LldpNeighbor]:
         ports = filters.ports(interface)
         items, errors = await self.collect(devices, "lldp_neighbors")
-        return Collection[LldpNeighbor](items=[item for item in items if filters.on_port(ports, item.interface)], errors=errors)
+        changes = await self.recent(devices, "lldp_neighbors", lambda row: filters.on_port(ports, row.get("interface")))
+        kept = [item for item in items if filters.on_port(ports, item.interface)]
+        return TableAnswer[LldpNeighbor](items=kept, errors=errors, changes=changes)
 
     async def interfaces(
         self, devices: list[str] | None = None, interface: list[str] | None = None, address: list[str] | None = None
-    ) -> Collection[Interface]:
+    ) -> TableAnswer[Interface]:
         ports, networks = filters.ports(interface), filters.networks(address)
         items, errors = await self.collect(devices, "interfaces")
         kept = [item for item in items if filters.on_port(ports, item.name) and filters.on_networks(networks, item.addresses)]
-        return Collection[Interface](items=kept, errors=errors)
+        changes = await self.recent(devices, "interfaces", lambda row: (
+            filters.on_port(ports, row.get("name")) and filters.on_networks(networks, row.get("addresses") or [])
+        ))
+        return TableAnswer[Interface](items=kept, errors=errors, changes=changes)
 
     async def mac_table(
         self,
@@ -301,19 +310,24 @@ class Engine:
         network_instance: str = "default",
         destination: list[str] | None = None,
         protocol: list[str] | None = None,
-    ) -> Collection[Route]:
+    ) -> TableAnswer[Route]:
         destinations = filters.networks(destination)
         items, errors = await self.collect(devices, "routes", network_instance)
         kept = filters.forwarding([item for item in items if filters.of_protocol(protocol, item.protocol)], destinations)
-        return Collection[Route](items=kept, errors=errors)
+        bears = filters.forwarding_changes(items, destinations)
+        changes = await self.recent(devices, "routes", lambda row: (
+            row.get("network_instance") == network_instance and filters.of_protocol(protocol, row.get("protocol") or "")
+            and bears(row)
+        ))
+        return TableAnswer[Route](items=kept, errors=errors, changes=changes)
 
-    async def bgp_sessions(self, devices: list[str] | None = None) -> Collection[BgpSession]:
+    async def bgp_sessions(self, devices: list[str] | None = None) -> TableAnswer[BgpSession]:
         items, errors = await self.collect(devices, "bgp_sessions")
-        return Collection[BgpSession](items=items, errors=errors)
+        return TableAnswer[BgpSession](items=items, errors=errors, changes=await self.recent(devices, "bgp_sessions"))
 
-    async def ospf_neighbors(self, devices: list[str] | None = None) -> Collection[OspfNeighbor]:
+    async def ospf_neighbors(self, devices: list[str] | None = None) -> TableAnswer[OspfNeighbor]:
         items, errors = await self.collect(devices, "ospf_neighbors")
-        return Collection[OspfNeighbor](items=items, errors=errors)
+        return TableAnswer[OspfNeighbor](items=items, errors=errors, changes=await self.recent(devices, "ospf_neighbors"))
 
     async def ospf_interfaces(self, devices: list[str] | None = None, interface: list[str] | None = None) -> OspfInterfaces:
         """
@@ -333,6 +347,7 @@ class Engine:
             items=[item for item in items if asked(item)],
             errors=once(ospf_errors + interface_errors),
             mismatches=ospf_mismatches(found, items, about=asked),
+            changes=await self.recent(devices, "ospf_interfaces", lambda row: filters.on_port(ports, row.get("interface"))),
         )
 
     # The graphs, and the paths through them.
@@ -441,6 +456,49 @@ class Engine:
         items, errors = await poller.traffic(names, minutes, cables(neighbors, await poller.ports()))
         kept = [item for item in items if filters.on_port(ports, item.interface)]
         return Collection[InterfaceTraffic](items=kept, errors=errors)
+
+    # The history of the tables, which the poller reads every poll.
+
+    def history(self) -> Poller:
+        """The engine's poller, if it keeps the tables' history. Raises RequestError if it doesn't."""
+        poller = self.poller()
+        if not poller.history:
+            raise RequestError("NetGPT keeps no history of the tables here: it polls the counters alone (--no-history).")
+        return poller
+
+    async def recent(self, devices: list[str] | None, table: str, keep: Callable[[Row], bool] | None = None) -> list[str]:
+        """
+        What changed lately in a table's rows that keep takes, on the devices asked for
+        (or every one), as the model reads it: nothing, if the engine keeps no history.
+        A store that can't say is no reason to fail the table's answer.
+        """
+        poller = self.statistics
+        if poller is None or not poller.history:
+            return []
+        names = [self.inventory.name_of(name) for name in devices] if devices else None
+        try:
+            found = await poller.changes(names, RECENT_CHANGES / 60, [table], keep)
+        except StoreError as error:
+            logger.warning("Reading what changed in %s failed: %s", table, error)
+            return []
+        return change_lines(found.changes, poller.now())
+
+    async def changes(
+        self, devices: list[str] | None = None, minutes: float = 60, tables: list[str] | None = None
+    ) -> Changes:
+        """
+        What changed in the tables over the last minutes, on the devices and tables
+        named (or every one), and the gaps in what is known. Raises RequestError without
+        history or for a table it doesn't keep, InventoryError for a device not in the
+        inventory, and StoreError if the store fails.
+        """
+        poller = self.history()
+        if minutes <= 0:
+            raise RequestError("minutes is how far back to look, and more than 0.")
+        names = [self.inventory.get(name).name for name in devices] if devices else None
+        if unknown := [table for table in tables or [] if table not in HISTORY]:
+            raise RequestError(f"NetGPT keeps the history of {', '.join(HISTORY)}; not of {', '.join(unknown)}.")
+        return await poller.changes(names, minutes, tables or None)
 
     async def link_port(self, name: str) -> str:
         """A link named device--device, as the first device's port on it (from LLDP); any other name as it is."""

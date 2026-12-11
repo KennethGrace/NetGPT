@@ -288,6 +288,11 @@ class Store(ABC):
     def reach(self) -> float:
         return self.window
 
+    @property
+    def history_reach(self) -> float:
+        """How far back, in seconds, the store keeps tables' snapshots after they stopped being current."""
+        return self.window
+
     async def open(self) -> None:
         """Get ready to keep and give back samples. Raises StoreError if it can't."""
 
@@ -610,6 +615,10 @@ class TimescaleStore(Store):
     @property
     def reach(self) -> float:
         return max(self.window, *ROLLUPS.values())
+
+    @property
+    def history_reach(self) -> float:
+        return max(self.window, TABLE_WINDOW)
 
     async def open(self) -> None:
         from psycopg import AsyncConnection, Error

@@ -26,6 +26,7 @@ The tools return typed records grouped by network layer (LLDP adjacencies, MAC t
 | `ping`           | Replies to ICMP echo requests sent from a device, inside one of its network instances.  |
 | `ping_sweep`     | The addresses that answer ICMP in a network, pinged from a device (inside one of its network instances) or from the NetGPT host itself. |
 | `interface_traffic` | Each port's traffic in and out (Mbit/s, and percent of its speed), its average and busiest interval over the window, the errors, discards, and link flaps counted, and which output queues dropped packets for lack of room, from counters NetGPT polls. |
+| `changes`        | What changed in the devices' tables over a window, from the history NetGPT keeps: each LLDP neighbor, interface, route, BGP session, OSPF neighbor, and OSPF interface that came, went, or changed, and when, with any time a device couldn't be read. |
 
 The multi-device tools query devices concurrently. A device that fails shows up as an error next to the other devices' results rather than failing the whole call. A device can be named without its domain (`core1` for `core1.example.net`) when only one device's name starts that way.
 
@@ -53,6 +54,14 @@ Tokens are counted with each digit as one, since qwen's and gemma's tokenizers s
 `interface_traffic` reads from a poller, not from the devices directly. While a client is connected, NetGPT reads every device's interface counters every 30 seconds (`--poll-interval`; 0 turns polling and the tool off) and keeps the last hour in memory. With `--store postgresql://netgpt@127.0.0.1:5432/netgpt` it keeps them in TimescaleDB instead, across restarts (`pip install -e '.[store]'`; `dev/compose.yml` runs a TimescaleDB, and its password goes in `~/.pgpass`, never in the URL): every poll for a week, 5-minute averages for 90 days, and hourly ones for two years. A rate is the difference between two readings over the time between them. The second poll comes 5 seconds after the first, so there are rates almost at once. A counter that goes backwards was reset (the device restarted, or someone cleared it), and that interval isn't measured, nor is one more than three polls long. A window too long to read poll by poll (past 400 polls, over 3 hours at the default interval) is read from the averages, in 5-minute steps or longer, and each step keeps its busiest interval, so a peak survives the averaging. On SR Linux each port's output queues are polled with it, so a drop is named by its queue and forwarding class (SR Linux also counts queue drops as output errors; NetGPT counts each once, as the queue's).
 
 Each poll reads every device's tables as well: its LLDP neighbors, interfaces, routes, OSPF neighbors and interfaces, and BGP sessions. The store keeps a table again only when it reads differently from the last time, leaving out what changes on every read (a neighbor's uptime and dead timer), so NetGPT keeps a history of what changed and when. A device that can't be reached is a gap in that history, not a change. With TimescaleDB, each distinct table is kept once, and a snapshot for two years after it stopped being current. `--no-history` polls the counters alone.
+
+The model reads the history where it already looks: the answers of those six tables' tools say under `changes` what changed in the rows asked for over the last 15 minutes, a sentence each, with when. A neighbor that went isn't in `ospf_neighbors` any more, so only `changes` says it was there:
+
+```
+less than a minute ago (between 14:01:30 and 14:02:00 UTC): ops-core's OSPF neighbor 10.0.0.1 on ethernet-1/1.0 is gone; it was full.
+```
+
+A table's changes follow its filters, so `routes` for a destination says what changed in the routes that forward it. The `changes` tool says the same over any window, for any devices and tables, with when the history begins and any time a device couldn't be read.
 
 ## Safety model
 
@@ -334,9 +343,10 @@ netgpt-engine --inventory lab/wan/inventory.yml --listen 127.0.0.1:8081   # --st
 | `topology?layer=l2\|l3\|ospf&plane=data\|management\|all&network_instance=default&focus=…` | `Topology`: the network as one graph, or the part of it around the nodes in focus. |
 | `path?source=…&destination=…&network_instance=default` | `ForwardingPath`: the way packets go, read from the routing tables. |
 | `view?layer=…&focus=…&highlight=…&source=…&destination=…&title=…` | `View`: the graph with your focus and highlight (each repeated for several names), and a path if you give its two ends. |
-| `tables/<table>?device=…` | One table's rows from every device, or those named: `lldp_neighbors`, `interfaces`, `mac_table`, `arp_table`, `routes` (with `network_instance`), `bgp_sessions`, `ospf_neighbors`, or `ospf_interfaces`. Each takes its tool's filters, each repeated for several values: `mac_table?vlan=80&interface=Eth1/32`. |
+| `tables/<table>?device=…` | One table's rows from every device, or those named: `lldp_neighbors`, `interfaces`, `mac_table`, `arp_table`, `routes` (with `network_instance`), `bgp_sessions`, `ospf_neighbors`, or `ospf_interfaces`. Each takes its tool's filters, each repeated for several values: `mac_table?vlan=80&interface=Eth1/32`. The tables NetGPT keeps the history of add `changes`, what changed lately in the rows asked for. |
 | `traffic?device=…&minutes=5` | `Traffic`: every polled port's latest rates and recent errors. |
 | `chart?port=…&metric=traffic\|percent\|errors&minutes=15` | `Chart`: ports' rates over the window, with links named `device--device`. |
+| `changes?device=…&table=…&minutes=60` | `Changes`: what changed in the tables over the window, each change with the row as it was and is, the fields that changed, and the two reads it came between; and the gaps. Only while NetGPT keeps the history. |
 | `schema` | The schema itself. |
 
 ```bash

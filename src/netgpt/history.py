@@ -10,17 +10,22 @@ its error: a gap in what is known, not a change in its table.
 
 differences() compares two snapshots of one table row by row, by what names a row
 (KEYS): the rows that came, the rows that went, and the fields that changed.
+changes_in() walks a window's snapshots for every change in it and every gap, and
+each change becomes a TableChange, a record of it with the change in a sentence:
+what the model reads beside a table's rows, and what the changes tool tells.
 """
 
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 # The tables the poller reads every poll and the store keeps when they change. interfaces comes before routes,
 # since the network instances whose routes are read are the ones the interfaces are in.
@@ -45,6 +50,10 @@ KEYS: dict[str, tuple[str, ...]] = {
     "ospf_interfaces": ("network_instance", "interface"),
     "bgp_sessions": ("network_instance", "peer_address"),
 }
+
+# How far back a table's answer says what changed in its rows: back past the start of a problem someone is
+# asking about now.
+RECENT_CHANGES = 15 * 60.0
 
 Row = dict[str, Any]
 
@@ -138,3 +147,250 @@ def differences(table: str, before: Sequence[Row], after: Sequence[Row]) -> list
         found.extend(RowChange("removed", key_of(table, row), row, None) for text, row in gone.items() if text not in came)
         found.extend(RowChange("added", key_of(table, row), None, row) for text, row in came.items() if text not in gone)
     return found
+
+
+class FieldChange(BaseModel):
+    """One field of a row that changed: what it was, and what it is."""
+
+    field: str
+    before: Any
+    after: Any
+
+
+class TableChange(BaseModel):
+    """
+    One row of a device's table that came, went, or changed, as NetGPT's history of
+    the table found it: between the last time NetGPT read the table as it was before
+    (earliest) and the first time it read it changed (latest).
+    """
+
+    device: str
+    table: str = Field(description="The table, by the tool that reads it, such as ospf_neighbors.")
+    kind: Literal["added", "removed", "changed"]
+    row: str = Field(description="What names the row, for example OSPF neighbor 10.0.0.2 on ethernet-1/1.0.")
+    earliest: float = Field(description="The last time NetGPT read the row as it was before, in seconds since the epoch.")
+    latest: float = Field(description="The first time NetGPT read it changed: the change came between earliest and latest.")
+    fields: list[FieldChange] = Field(
+        description="Each field that changed, for a row that changed; empty for one that came or went."
+    )
+    before: dict[str, Any] | None = Field(description="The row as it was; null for a row that came.")
+    after: dict[str, Any] | None = Field(description="The row as it is; null for a row that went.")
+    says: str = Field(description="The change in a sentence.")
+
+
+class HistoryGap(BaseModel):
+    """A time NetGPT knows nothing of a device's tables. A change during it shows as one after it."""
+
+    device: str
+    start: float = Field(description="When it begins, in seconds since the epoch.")
+    end: float = Field(description="When it ends: the first read after it, or the last that failed.")
+    error: str | None = Field(description="Why the device couldn't be read; null when NetGPT wasn't reading it.")
+
+
+class Changes(BaseModel):
+    """What changed in the devices' tables over a window, from NetGPT's history of them, oldest first."""
+
+    minutes: float = Field(description="How far back the window reaches.")
+    begins: float | None = Field(
+        description="When NetGPT's history of these tables begins, in seconds since the epoch, if inside the window: "
+        "nothing before it is known. null when the history reaches back past the window."
+    )
+    changes: list[TableChange]
+    gaps: list[HistoryGap]
+
+
+def duration(seconds: float) -> str:
+    """A length of time as people say it: 15 minutes, 3 hours, 7 days."""
+    for name, size in (("day", 24 * 3600), ("hour", 3600), ("minute", 60)):
+        if seconds >= size and seconds % size == 0:
+            count = int(seconds // size)
+            return f"{count} {name}" + ("s" if count != 1 else "")
+    return f"{seconds / 60:g} minutes"
+
+
+def ago(seconds: float) -> str:
+    """How long ago something was, as people say it, to the nearest minute, hour, or day."""
+    if seconds < 60:
+        return "less than a minute ago"
+    for name, size, below in (("minute", 60, 120), ("hour", 3600, 48), ("day", 24 * 3600, None)):
+        count = round(seconds / size)
+        if below is None or count < below:
+            return f"{count} {name}{'s' if count != 1 else ''} ago"
+    raise AssertionError("unreachable")
+
+
+def clock(moment: float, now: float) -> str:
+    """A moment on UTC's clock: the time alone on the day of now, and the date too on any other."""
+    stamp, today = datetime.fromtimestamp(moment, UTC), datetime.fromtimestamp(now, UTC)
+    return stamp.strftime("%H:%M:%S" if stamp.date() == today.date() else "%Y-%m-%d %H:%M:%S")
+
+
+def hops(value: Any) -> str:
+    """A route's next hops in words: via 10.0.0.1 on ethernet-1/1.0, or on ethernet-1/2.0 for a connected network."""
+    said = []
+    for hop in value or []:
+        action, address, interface = hop.get("action"), hop.get("address"), hop.get("interface")
+        if action == "drop":
+            said.append("dropped")
+        elif action == "receive":
+            said.append("for the device itself")
+        elif address:
+            said.append(f"via {address}" + (f" on {interface}" if interface else ""))
+        else:
+            said.append(f"on {interface}" if interface else "nowhere")
+    return " and ".join(said) or "none"
+
+
+def value_text(field: str, value: Any) -> str:
+    """A field's value in a sentence."""
+    if field == "next_hops":
+        return hops(value)
+    if value is None:
+        return "none"
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, list):
+        return ", ".join(value_text(field, item) for item in value) or "none"
+    if isinstance(value, dict):
+        return canonical(value)
+    return str(value)
+
+
+def row_name(table: str, row: Row) -> str:
+    """What a row is, in words: OSPF neighbor 10.0.0.2 on ethernet-1/1.0."""
+    instance = row.get("network_instance")
+    within = f" in {instance}" if instance not in (None, "default") else ""
+    if table == "lldp_neighbors":
+        far = row.get("neighbor") or row.get("neighbor_chassis_id") or "a neighbor"
+        port = f" {row['neighbor_interface']}" if row.get("neighbor_interface") else ""
+        return f"LLDP neighbor {far}{port} on {row.get('interface')}"
+    if table == "interfaces":
+        return f"interface {row.get('name')}"
+    if table == "routes":
+        return f"{row.get('protocol')} route to {row.get('prefix')}{within}"
+    if table == "ospf_neighbors":
+        return f"OSPF neighbor {row.get('router_id')} on {row.get('interface')}{within}"
+    if table == "ospf_interfaces":
+        return f"OSPF interface {row.get('interface')}{within}"
+    if table == "bgp_sessions":
+        return f"BGP session with {row.get('peer_address')}{within}"
+    return canonical(row)
+
+
+def state_of(table: str, row: Row) -> str:
+    """What matters most of a row that came or went: a neighbor's state, a route's next hops."""
+    if table == "routes":
+        return hops(row.get("next_hops"))
+    if table in ("ospf_neighbors", "bgp_sessions"):
+        return str(row.get("state"))
+    if table == "ospf_interfaces":
+        return f"area {row.get('area')}, cost {value_text('cost', row.get('cost'))}"
+    if table == "interfaces":
+        addresses = ", ".join(row.get("addresses") or [])
+        return f"{row.get('oper_state') or 'state unknown'}" + (f", {addresses}" if addresses else "")
+    return ""
+
+
+def told(device: str, table: str, change: RowChange) -> str:
+    """A change to one of a device's rows in a sentence."""
+    row = change.after if change.after is not None else change.before or {}
+    named = f"{device}'s {row_name(table, row)}"
+    state = state_of(table, row)
+    if change.kind == "added":
+        return f"{named} appeared" + (f": {state}" if state else "")
+    if change.kind == "removed":
+        return f"{named} is gone" + (f"; it was {state}" if state else "")
+    before, after = change.before or {}, change.after or {}
+    fields = "; ".join(
+        f"{field} from {value_text(field, before.get(field))} to {value_text(field, after.get(field))}" for field in change.fields
+    )
+    return f"{named} changed: {fields}"
+
+
+def changes_in(
+    snapshots: Sequence[Snapshot],
+    since: float,
+    longest: float | None = None,
+    keep: Callable[[Row], bool] | None = None,
+) -> tuple[list[TableChange], list[HistoryGap]]:
+    """
+    Every change the snapshots show after a moment, oldest first, and every gap in
+    them that reaches past it: snapshots as Store.snapshots gives them, each table's
+    beginning with the one current at the moment. A change is between the last read
+    of the rows before it and the first read after it, however long the gap between
+    them. Two reads of a table more than longest seconds apart are a gap even if
+    nothing changed, since nothing was read in it. keep narrows the changes to the
+    rows a question is about: a change is kept if its row was, or is, one keep takes.
+    """
+    found: list[TableChange] = []
+    gaps: dict[tuple[str, float, float, str | None], HistoryGap] = {}
+    for (device, table), series in itertools.groupby(snapshots, key=lambda kept: (kept.device, kept.table)):
+        read: Snapshot | None = None
+        previous: Snapshot | None = None
+        for kept in series:
+            if previous is not None and longest is not None and kept.at - previous.seen > longest and kept.at > since:
+                unread = HistoryGap(device=device, start=previous.seen, end=kept.at, error=None)
+                gaps.setdefault((device, unread.start, unread.end, None), unread)
+            previous = kept
+            if kept.error is not None:
+                if kept.seen > since:
+                    key = (device, kept.at, kept.seen, kept.error)
+                    gaps.setdefault(key, HistoryGap(device=device, start=kept.at, end=kept.seen, error=kept.error))
+                continue
+            if read is not None and kept.digest != read.digest and kept.at > since:
+                for change in differences(table, read.rows or [], kept.rows or []):
+                    rows = [row for row in (change.before, change.after) if row is not None]
+                    if keep is not None and not any(keep(row) for row in rows):
+                        continue
+                    found.append(TableChange(
+                        device=device, table=table, kind=change.kind, row=row_name(table, rows[-1]), earliest=read.seen,
+                        latest=kept.at,
+                        fields=[FieldChange(field=field, before=(change.before or {}).get(field),
+                                            after=(change.after or {}).get(field)) for field in change.fields],
+                        before=change.before, after=change.after, says=told(device, table, change),
+                    ))
+            read = kept
+    found.sort(key=lambda change: change.latest)
+    return found, sorted(gaps.values(), key=lambda gap: (gap.start, gap.device))
+
+
+def change_lines(changes: Sequence[TableChange], now: float) -> list[str]:
+    """Each change as the model reads it: how long ago and between which moments, and what changed."""
+    return [
+        f"{ago(now - change.latest)} (between {clock(change.earliest, now)} and {clock(change.latest, now)} UTC): {change.says}."
+        for change in changes
+    ]
+
+
+def gap_lines(gaps: Sequence[HistoryGap], now: float) -> list[str]:
+    """The gaps as the model reads them, the devices in one gap together."""
+    together: dict[tuple[float, float, str | None], list[str]] = {}
+    for gap in gaps:
+        together.setdefault((gap.start, gap.end, gap.error), []).append(gap.device)
+    lines = []
+    for (start, end, error), devices in together.items():
+        span = f"from {clock(start, now)} to {clock(end, now)} UTC"
+        if error is None:
+            lines.append(f"NetGPT didn't read {', '.join(devices)} {span}, so a change then shows as one after it.")
+        else:
+            lines.append(f"{', '.join(devices)} couldn't be read {span} ({error}), so a change then shows as one after it.")
+    return lines
+
+
+def describe_changes(found: Changes, now: float) -> str:
+    """What the model reads of the changes tool's answer."""
+    # The last hour, not the last 1 hour.
+    window = duration(found.minutes * 60).removeprefix("1 ")
+    lines = []
+    if found.begins is not None:
+        lines.append(
+            f"NetGPT's history of these tables begins {ago(now - found.begins)} ({clock(found.begins, now)} UTC): nothing "
+            "before it is known."
+        )
+    if found.changes:
+        lines.append(f"What changed in these tables over the last {window}, oldest first:")
+        lines.extend(f"- {line}" for line in change_lines(found.changes, now))
+    else:
+        lines.append(f"Nothing changed in these tables over the last {window}.")
+    lines.extend(gap_lines(found.gaps, now))
+    return "\n".join(lines)

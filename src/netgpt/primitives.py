@@ -13,6 +13,8 @@ from typing import Generic, Literal, TypeVar
 
 from pydantic import BaseModel, Field
 
+from netgpt.history import RECENT_CHANGES
+
 PrimitiveT = TypeVar("PrimitiveT", bound=BaseModel)
 
 
@@ -41,6 +43,22 @@ class Collection(BaseModel, Generic[PrimitiveT]):
 
     items: list[PrimitiveT] = Field(default_factory=list)
     errors: list[DeviceError] = Field(default_factory=list)
+
+
+class TableAnswer(Collection[PrimitiveT], Generic[PrimitiveT]):
+    """
+    A table from every device asked, as a Collection, and what changed lately in the
+    rows asked for, from the history NetGPT keeps by reading the table every poll.
+    """
+
+    changes: list[str] = Field(
+        default_factory=list,
+        description=(
+            f"What changed in these rows over the last {RECENT_CHANGES / 60:g} minutes, oldest first, as NetGPT found "
+            "reading the table every poll: each row that came, went, or changed, and when, in a sentence. Empty when "
+            "nothing did, or when NetGPT keeps no history."
+        ),
+    )
 
 
 class CommandOutput(BaseModel):
@@ -357,7 +375,7 @@ class OspfInterface(BaseModel):
     backup_designated_router: str | None = None
 
 
-class OspfInterfaces(Collection[OspfInterface]):
+class OspfInterfaces(TableAnswer[OspfInterface]):
     """Every OSPF interface the devices reported, and what keeps routers that share a network from being neighbors."""
 
     mismatches: list[str] = Field(

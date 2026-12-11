@@ -18,13 +18,14 @@ from mcp import Client
 
 from netgpt.api import TABLES, build_api
 from netgpt.engine import Engine, SharedReads
+from netgpt.history import HISTORY
 from netgpt.inventory import Inventory
 from netgpt.platforms.base import UnsupportedError
 from netgpt.primitives import PingResult
 from netgpt.server import build_server
 from netgpt.statistics import Poller
 
-from fakes import FakePlatform
+from fakes import ChangingPlatform, FakePlatform
 from schemas import check, published
 
 TOKEN = "correct-horse-battery-staple"
@@ -123,7 +124,8 @@ async def test_every_route_answers_with_a_record_the_contract_names(api: httpx.A
     for table, record in TABLE_RECORDS.items():
         response = await api.get(f"/tables/{table}")
         assert response.status_code == 200, f"{table}: {response.text}"
-        check(record, response.json(), "collection")
+        # A table NetGPT keeps the history of says what changed lately too: nothing, here, where it keeps none.
+        check(record, response.json(), "table" if table in HISTORY else "collection")
     check("OspfInterfaces", (await api.get("/tables/ospf_interfaces")).json())
     assert (await api.get("/schema")).json() == published()
 
@@ -303,3 +305,31 @@ async def test_a_device_that_fails_a_command_is_a_bad_gateway_and_one_that_can_t
 async def test_a_command_needs_the_token_too(opener: Open, commands_run: list[str]) -> None:
     response = await opener().post("/show", json={"device": "leaf1", "command": "show version"})
     assert response.status_code == 401 and commands_run == []
+
+
+@pytest.mark.anyio
+async def test_changes_answers_with_what_changed_where_the_poller_keeps_history(
+    api: httpx.AsyncClient, inventory: Inventory, counter_reads: dict[str, int]
+) -> None:
+    ChangingPlatform.changed = False
+    now = [1000.0]
+    poller = Poller(inventory, platforms={"fake": ChangingPlatform}, interval=30, clock=lambda: now[0])
+    await poller.poll()
+    ChangingPlatform.changed, now[0] = True, 1030.0
+    await poller.poll()
+    app = build_api(Engine(inventory, platforms={"fake": ChangingPlatform}, statistics=poller), TOKEN)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://netgpt.test", headers=BEARER) as client:
+        found = await client.get("/changes", params={"device": "leaf1", "minutes": 10})
+        neighbors = await client.get("/tables/ospf_neighbors")
+        refused = await client.get("/changes", params={"table": "arp_table"})
+    assert found.status_code == 200, found.text
+    check("Changes", found.json())
+    assert [(change["table"], change["kind"], change["earliest"], change["latest"]) for change in found.json()["changes"]] == [
+        ("ospf_neighbors", "removed", 1000, 1030),
+        ("routes", "changed", 1000, 1030),
+    ]
+    check("OspfNeighbor", neighbors.json(), "table")
+    assert len(neighbors.json()["changes"]) == 1
+    assert refused.status_code == 400 and "not of arp_table" in refused.json()["error"]
+    # The fixture's poller keeps no history, so its API has no route for it, as its MCP server has no tool.
+    assert (await api.get("/changes")).status_code == 404

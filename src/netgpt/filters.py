@@ -17,7 +17,8 @@ from __future__ import annotations
 import ipaddress
 import re
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from typing import Any
 
 from netgpt.primitives import Route
 from netgpt.topology import PORT_NAME, mac_key, port_of
@@ -125,6 +126,45 @@ def on_networks(wanted: list[Network] | None, addresses: Iterable[str]) -> bool:
         if any(own.version == network.version and own.overlaps(network) for network in wanted):
             return True
     return False
+
+
+def forwarding_changes(routes: Iterable[Route], wanted: list[Network] | None) -> Callable[[dict[str, Any]], bool]:
+    """
+    Which changes to routes bear on the destinations wanted, as forwarding() picks
+    the routes themselves: given a route's row as it was or is, whether it lies
+    inside a destination, or holds it and is no shorter than the route its device
+    forwards it by now. A more specific route that went is longer than any left, so
+    its going is kept; a default route's change, under a route that is more specific,
+    is not.
+    """
+    longest: dict[tuple[str, Network], int] = {}
+    for route in routes if wanted is not None else ():
+        try:
+            own = ipaddress.ip_network(route.prefix, strict=False)
+        except ValueError:
+            continue
+        for destination in wanted or []:
+            if own.version == destination.version and destination.subnet_of(own):
+                key = (route.device, destination)
+                longest[key] = max(longest.get(key, 0), own.prefixlen)
+
+    def bears(row: dict[str, Any]) -> bool:
+        if wanted is None:
+            return True
+        try:
+            own = ipaddress.ip_network(row.get("prefix") or "", strict=False)
+        except ValueError:
+            return False
+        for destination in wanted:
+            if own.version != destination.version:
+                continue
+            if own.subnet_of(destination):
+                return True
+            if destination.subnet_of(own) and own.prefixlen >= longest.get((row.get("device", ""), destination), 0):
+                return True
+        return False
+
+    return bears
 
 
 def of_protocol(wanted: list[str] | None, protocol: str) -> bool:
