@@ -16,6 +16,10 @@ needs to take Keycloak's tokens. It can be run again: it makes what is missing a
   (Claude Code's --callback-port). Claude Code finds Keycloak from the engine's resource metadata.
 - A login that lasts: a person stays logged in for SESSION_IDLE without using it, and SESSION_MAX at most,
   so an MCP client's refresh token outlives a lunch break. Keycloak's defaults are 30 minutes and 10 hours.
+- NetGPT's two roles (netgpt.roles), as realm roles, which Keycloak writes into each access token: netgpt-viewer
+  reads the network, and netgpt-operator runs commands on its devices too (show, ping, ping_sweep). The engine
+  refuses a token with neither. netgpt-chat's client is an operator (people's questions run commands through it
+  when the page has no sign-in), xspace's a viewer (its proxy only reads), and the person an operator (--role).
 - A person to log in as, by username alone (the realm asks for no name or email), whose password is
   ~/.config/netgpt/keycloak-user.password (chmod 600): made up and written there when the file doesn't exist,
   and given to Keycloak when the person is made, or with --reset-password.
@@ -41,6 +45,14 @@ import httpx
 CONFIG = Path("~/.config/netgpt").expanduser()
 SCOPE = "netgpt-engine"  # netgpt.auth.ENGINE_SCOPE: the scope the engine tells MCP clients to ask for
 CLIENTS = ["netgpt-chat", "xspace"]
+# netgpt.roles: what each role lets its holder do, and who gets which. A client not named here is a viewer.
+VIEWER = "netgpt-viewer"
+OPERATOR = "netgpt-operator"
+ROLES = {
+    VIEWER: "Reads the network through netgpt-engine: its tables, graphs, paths, traffic, and charts.",
+    OPERATOR: "Runs commands on the network's devices through netgpt-engine (show, ping, ping_sweep), and reads it.",
+}
+CLIENT_ROLES = {"netgpt-chat": OPERATOR, "xspace": VIEWER}
 # The program whose client also signs people in to its web page, and where the page is by default.
 PAGE_CLIENT = "netgpt-chat"
 PAGE = "http://127.0.0.1:8080"
@@ -241,8 +253,40 @@ def ensure_mcp_client(admin: Admin, client_id: str, port: int, scope_id: str) ->
     return done
 
 
-def ensure_person(admin: Admin, username: str, password_file: Path, reset: bool) -> str:
-    """The person to log in as, with the password in password_file (made up there if the file doesn't exist)."""
+def ensure_roles(admin: Admin) -> tuple[dict[str, dict[str, Any]], str]:
+    """NetGPT's realm roles, made if missing: each one's representation, by name, and what was done."""
+    found, made = {}, []
+    for name, description in ROLES.items():
+        reply = admin.call("GET", f"/roles/{name}", ok=(200, 404))
+        if reply.status_code == 404:
+            admin.call("POST", "/roles", {"name": name, "description": description})
+            reply, _ = admin.call("GET", f"/roles/{name}"), made.append(name)
+        found[name] = reply.json()
+    return found, f"made {', '.join(made)}" if made else "kept"
+
+
+def grant(admin: Admin, user_id: str, role: str, roles: dict[str, dict[str, Any]]) -> str:
+    """Give a user (a person, or a client's service account) one NetGPT role and no other; what was done."""
+    held = {mapping["name"] for mapping in admin.call("GET", f"/users/{user_id}/role-mappings/realm").json()}
+    others = [roles[name] for name in roles if name != role and name in held]
+    if others:
+        admin.call("DELETE", f"/users/{user_id}/role-mappings/realm", others)
+    if role not in held:
+        admin.call("POST", f"/users/{user_id}/role-mappings/realm", [roles[role]])
+    return f"{role}, given" if role not in held or others else role
+
+
+def service_account(admin: Admin, client_id: str) -> str:
+    """The user a client logs in as with its own secret."""
+    internal = admin.call("GET", f"/clients?clientId={client_id}").json()[0]["id"]
+    return str(admin.call("GET", f"/clients/{internal}/service-account-user").json()["id"])
+
+
+def ensure_person(admin: Admin, username: str, password_file: Path, reset: bool) -> tuple[str, str]:
+    """
+    The person to log in as, with the password in password_file (made up there if the file doesn't exist): their ID,
+    and what was done.
+    """
     if not password_file.exists():
         write_private(password_file, secrets.token_urlsafe(18) + "\n")
     password = private(password_file).read_text().strip()
@@ -255,7 +299,7 @@ def ensure_person(admin: Admin, username: str, password_file: Path, reset: bool)
     if done == "made" or reset:
         admin.call("PUT", f"/users/{user_id}/reset-password", {"type": "password", "value": password, "temporary": False})
         done += ", with the password in the file" if done == "made" else ", password reset from the file"
-    return done
+    return user_id, done
 
 
 def main() -> None:
@@ -289,6 +333,9 @@ def main() -> None:
     )
     parser.add_argument("--user", default=getpass.getuser(), help="The person to log in as (default: your username).")
     parser.add_argument(
+        "--role", choices=list(ROLES), default=OPERATOR, help="The person's NetGPT role (default: %(default)s)."
+    )
+    parser.add_argument(
         "--password-file",
         type=Path,
         default=CONFIG / "keycloak-user.password",
@@ -311,17 +358,21 @@ def main() -> None:
         print(f"Realm {args.realm}: {'made' if made else 'kept'}, {lasting}. Issuer: {issuer}")
         scope_id, done = ensure_scope(admin, args.engine)
         print(f"Client scope {SCOPE} (audience {args.engine}): {done}, and a default scope of the realm's clients.")
+        roles, done = ensure_roles(admin)
+        print(f"Roles {' and '.join(ROLES)}: {done}.")
         for client_id in args.client or CLIENTS:
             path, done = ensure_client(admin, client_id, scope_id, issuer)
-            print(f"Client {client_id}: {done}. Its login is in {path}.")
+            role = grant(admin, service_account(admin, client_id), CLIENT_ROLES.get(client_id, VIEWER), roles)
+            print(f"Client {client_id}: {done}, {role}. Its login is in {path}.")
             if client_id == PAGE_CLIENT:
                 pages = args.page or [PAGE]
                 done = ensure_page(admin, client_id, pages)
                 print(f"Client {client_id}'s page sign-in: {done}, with PKCE, at {', '.join(pages)}.")
         done = ensure_mcp_client(admin, args.mcp_client, args.callback_port, scope_id)
         print(f"Client {args.mcp_client}: {done}, public, with PKCE, back to port {args.callback_port}.")
-        done = ensure_person(admin, args.user, args.password_file.expanduser(), args.reset_password)
-        print(f"Person {args.user}: {done}. The password is in {args.password_file}.")
+        user_id, done = ensure_person(admin, args.user, args.password_file.expanduser(), args.reset_password)
+        role = grant(admin, user_id, args.role, roles)
+        print(f"Person {args.user}: {done}, {role}. The password is in {args.password_file}.")
     except (SetupError, KeyError, OSError, httpx.HTTPError) as error:
         sys.exit(f"{type(error).__name__}: {error}")
 

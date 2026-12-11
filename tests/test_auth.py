@@ -16,10 +16,13 @@ import pytest
 from starlette.requests import Request
 
 from netgpt.auth import REFETCH_AFTER, Access, BearerAuth, Caller, ClientCredentials, Issuer, LoginError, Refused
+from netgpt.roles import EVERY_ROLE, OPERATOR
 
 from fakes import FakeIssuer
 
 TOKEN = "correct-horse-battery-staple"
+# The person a minted token names, with the roles the fake issuer gives by default.
+ADA = Caller("ada", person=True, roles=frozenset({OPERATOR, "default-roles-netgpt"}))
 
 
 class Clock:
@@ -67,13 +70,13 @@ async def refusal(access: Access, authorization: str) -> Refused:
 async def test_a_token_the_issuer_signed_for_this_engine_names_the_person_it_was_given_to(
     fake: FakeIssuer, issuer: Issuer
 ) -> None:
-    assert await Access(issuer=issuer).admit(asking(f"Bearer {fake.mint()}")) == Caller("ada", person=True)
+    assert await Access(issuer=issuer).admit(asking(f"Bearer {fake.mint()}")) == ADA
 
 
 @pytest.mark.anyio
 async def test_a_programs_token_names_the_client_that_logged_in(fake: FakeIssuer, issuer: Issuer) -> None:
     caller = await Access(issuer=issuer).admit(asking(f"Bearer {fake.program_token('netgpt-chat')}"))
-    assert caller == Caller("netgpt-chat", person=False)
+    assert caller == Caller("netgpt-chat", person=False, roles=frozenset({OPERATOR}))
 
 
 @pytest.mark.anyio
@@ -143,7 +146,7 @@ async def test_a_new_signing_key_is_fetched_when_a_token_names_it(fake: FakeIssu
     await access.admit(asking(f"Bearer {fake.mint()}"))
     fake.rotate()
     clock.now += REFETCH_AFTER
-    assert await access.admit(asking(f"Bearer {fake.mint()}")) == Caller("ada", person=True)
+    assert await access.admit(asking(f"Bearer {fake.mint()}")) == ADA
     assert fake.fetches["/realms/netgpt/protocol/openid-connect/certs"] == 2
 
 
@@ -183,8 +186,8 @@ async def test_an_issuer_that_cant_be_reached_is_503_not_a_refused_login(fake: F
 @pytest.mark.anyio
 async def test_the_engines_own_token_is_taken_beside_the_issuers_only_when_it_has_one(fake: FakeIssuer, issuer: Issuer) -> None:
     both = Access(TOKEN, issuer)
-    assert await both.admit(asking(f"Bearer {TOKEN}")) == Caller("token", person=False)
-    assert await both.admit(asking(f"Bearer {fake.mint()}")) == Caller("ada", person=True)
+    assert await both.admit(asking(f"Bearer {TOKEN}")) == Caller("token", person=False, roles=EVERY_ROLE)
+    assert await both.admit(asking(f"Bearer {fake.mint()}")) == ADA
     refused = await refusal(Access(issuer=issuer), f"Bearer {TOKEN}")
     assert refused.message == "The bearer token isn't a token NetGPT can read."
     with pytest.raises(ValueError):
@@ -194,7 +197,7 @@ async def test_the_engines_own_token_is_taken_beside_the_issuers_only_when_it_ha
 @pytest.mark.anyio
 async def test_the_pages_cookie_holds_the_token_only_where_a_cookie_is_named(fake: FakeIssuer, issuer: Issuer) -> None:
     request = asking(cookie=f"netgpt_token={TOKEN}")
-    assert await Access(TOKEN, cookie="netgpt_token").admit(request) == Caller("page", person=True)
+    assert await Access(TOKEN, cookie="netgpt_token").admit(request) == Caller("page", person=True, roles=EVERY_ROLE)
     with pytest.raises(Refused, match=r"Send an access token from http://keycloak\.test/realms/netgpt"):
         await Access(TOKEN, issuer).admit(request)
 

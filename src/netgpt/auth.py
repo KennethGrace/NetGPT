@@ -12,6 +12,9 @@ hasn't seen, so the issuer isn't asked anything for each request. A program
 (netgpt-chat --engine) logs in as a client of the issuer, with its client ID and
 secret (ClientCredentials), and gets a new access token before the last expires.
 A refusal says what was wrong with the token, never what was in it.
+
+A token is only a key to the engine with a role (netgpt.roles) in it: one with
+none is refused (403), saying which to give.
 """
 
 from __future__ import annotations
@@ -22,7 +25,6 @@ import json
 import secrets
 import time
 from collections.abc import AsyncGenerator, Callable, Iterator
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -32,6 +34,7 @@ import jwt
 from starlette.requests import Request
 
 from netgpt.inventory import InventoryError, owner_only
+from netgpt.roles import EVERY_ROLE, Caller, roles_in
 
 # The signatures an issuer's token may have: public keys only, so a token can't be signed with what the engine knows.
 ALGORITHMS = frozenset({"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"})
@@ -48,7 +51,10 @@ ENGINE_SCOPE = "netgpt-engine"
 
 
 class Refused(Exception):
-    """A request the engine won't answer for want of a login: 401, or 503 when the issuer can't be asked."""
+    """
+    A request the engine won't answer for want of a login: 401, 403 for a login with no role, or 503 when the issuer
+    can't be asked.
+    """
 
     def __init__(self, message: str, status: int = 401) -> None:
         super().__init__(message)
@@ -58,14 +64,6 @@ class Refused(Exception):
 
 class LoginError(Exception):
     """A program couldn't log in at its issuer."""
-
-
-@dataclass(frozen=True)
-class Caller:
-    """Who a request came from: a person's username, or a program's client ID (or the engine's own token)."""
-
-    name: str
-    person: bool
 
 
 class Issuer:
@@ -148,10 +146,10 @@ class Issuer:
         """Who the token names, once it is known to be the issuer's, for this engine, and current; Refused if not."""
         return caller(await self.claims(token, self.audience))
 
-    async def claims(self, token: str, audience: str, kind: str = "Bearer") -> dict[str, Any]:
+    async def claims(self, token: str, audience: str | None, kind: str = "Bearer") -> dict[str, Any]:
         """
-        What the token says, once it is known to be the issuer's, for audience, current, and of its kind (Keycloak's
-        typ: Bearer for an access token, ID for an ID token); Refused if not.
+        What the token says, once it is known to be the issuer's, for audience (any, if None), current, and of its
+        kind (Keycloak's typ: Bearer for an access token, ID for an ID token); Refused if not.
         """
         try:
             header = jwt.get_unverified_header(token)
@@ -173,7 +171,8 @@ class Issuer:
                 audience=audience,
                 issuer=self.url,
                 leeway=LEEWAY,
-                options={"require": ["exp", "iat", "iss", "aud"]},
+                options={"require": ["exp", "iat", "iss", "aud"] if audience else ["exp", "iat", "iss"],
+                         "verify_aud": audience is not None},
             )
         except jwt.ExpiredSignatureError:
             raise Refused(f"The token has expired: get a new one from {self.url}.") from None
@@ -201,11 +200,12 @@ class Issuer:
 
 
 def caller(claims: dict[str, Any]) -> Caller:
-    """Who an access token was given to: a program that logged in with its own secret, or a person."""
+    """Who an access token was given to, a program that logged in with its own secret or a person, with their roles."""
     username = str(claims.get("preferred_username") or claims.get("sub") or "")
+    roles = roles_in(claims)
     if "client_id" in claims or username.startswith("service-account-"):
-        return Caller(str(claims.get("client_id") or claims.get("azp") or username), person=False)
-    return Caller(username, person=True)
+        return Caller(str(claims.get("client_id") or claims.get("azp") or username), person=False, roles=roles)
+    return Caller(username, person=True, roles=roles)
 
 
 class Sessions(Protocol):
@@ -248,12 +248,20 @@ class Access:
         return self._token is not None and secrets.compare_digest(offered.encode(), self._token)
 
     async def admit(self, request: Request) -> Caller:
-        """Who the request came from, or Refused saying what it should send instead."""
+        """
+        Who the request came from, or Refused saying what it should send instead, or that its login has no role.
+        """
+        found = await self._caller(request)
+        if not found.may_read:
+            raise Refused(found.missing, 403)
+        return found
+
+    async def _caller(self, request: Request) -> Caller:
         scheme, _, offered = request.headers.get("authorization", "").partition(" ")
         if scheme.lower() == "bearer":
             offered = offered.strip()
             if self._is_token(offered):
-                return Caller("token", person=False)
+                return Caller("token", person=False, roles=EVERY_ROLE)
             if self.issuer is not None and offered:
                 return await self.issuer.verify(offered)
             raise Refused(self.ask)
@@ -266,7 +274,7 @@ class Access:
             if signed_in is not None:
                 return signed_in
         if held and self._is_token(held):
-            return Caller("page", person=True)
+            return Caller("page", person=True, roles=EVERY_ROLE)
         raise Refused(self.ask)
 
 

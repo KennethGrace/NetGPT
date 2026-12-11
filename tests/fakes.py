@@ -28,6 +28,7 @@ from netgpt.platforms import Platform, PlatformError
 from netgpt.inventory import Credentials, Device
 from netgpt.platforms.nxos import NxosPlatform, Reply
 from netgpt.platforms.srlinux import SRLinuxPlatform
+from netgpt.roles import OPERATOR
 from netgpt.primitives import (
     ArpEntry,
     DeviceError,
@@ -483,6 +484,8 @@ class FakeIssuer:
         self.kids: list[str] = []
         # An issuer that can't be reached: every request fails to connect.
         self.down = False
+        # Each person's and program's role, where it isn't the operator's.
+        self.roles: dict[str, str] = {}
         self.fetches: Counter[str] = Counter()
         self.serial = itertools.count(1)
         self.transport = httpx.MockTransport(self.handle)
@@ -508,6 +511,10 @@ class FakeIssuer:
             "preferred_username": "ada",
         }
         found.update(claims)
+        if "realm_access" not in claims:
+            # Keycloak's realm roles: the person's, and the one every person in a realm has.
+            person = str(found["preferred_username"])
+            found["realm_access"] = {"roles": [self.roles.get(person, OPERATOR), "default-roles-netgpt"]}
         signer = kid or self.kids[-1]
         number = self.kids.index(signer) + 1 if signer in self.kids else 99
         payload = {name: value for name, value in found.items() if value is not None}
@@ -516,7 +523,11 @@ class FakeIssuer:
     def program_token(self, client_id: str) -> str:
         """An access token for a program that logged in with its own secret, as Keycloak makes one."""
         return self.mint(
-            azp=client_id, client_id=client_id, preferred_username=f"service-account-{client_id}", sub=f"0f6c0d6e-{client_id}"
+            azp=client_id,
+            client_id=client_id,
+            preferred_username=f"service-account-{client_id}",
+            sub=f"0f6c0d6e-{client_id}",
+            realm_access={"roles": [self.roles.get(client_id, OPERATOR)]},
         )
 
     def authorize(self, address: str, username: str = "ada") -> str:
@@ -538,8 +549,11 @@ class FakeIssuer:
         refresh = f"refresh-{next(self.serial)}"
         self.refresh_tokens[refresh] = {"client_id": client_id, "username": username}
         id_claims = {"typ": "ID", "aud": client_id, "azp": client_id, "preferred_username": username, "nonce": nonce}
+        # Keycloak writes the realm roles into the access token, not the ID token.
+        id_claims["realm_access"] = None
+        realm = {"roles": [self.roles.get(username, OPERATOR), "default-roles-netgpt"]}
         return {
-            "access_token": self.mint(azp=client_id, preferred_username=username),
+            "access_token": self.mint(azp=client_id, preferred_username=username, realm_access=realm),
             "expires_in": self.lifetime,
             "refresh_token": refresh,
             "refresh_expires_in": self.session_lifetime,

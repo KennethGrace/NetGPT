@@ -375,11 +375,21 @@ The script makes:
 
 - A client for each program (`netgpt-chat`, `xspace`). It writes each one's login (the issuer, the client ID, and its secret) to `~/.config/netgpt/keycloak-CLIENT.json` (chmod 600), and prints none of it. The chat trades the login for an access token, and gets a new one shortly before it expires (Keycloak's last 5 minutes).
 - You, by username alone (the realm asks for no name or email), with a password it makes up in `~/.config/netgpt/keycloak-user.password`.
+- NetGPT's two roles, which Keycloak writes into each access token: `netgpt-viewer` reads the network (the tables, graphs, paths, traffic, and charts), and `netgpt-operator` also runs commands on its devices (`show`, `ping`, `ping_sweep`). You and `netgpt-chat` are operators (`--role` for you), and `xspace`, whose proxy only reads, is a viewer.
 - The page's sign-in, through `netgpt-chat`'s client: the authorization code flow with PKCE, back to the page at each address given with `--page` (by default http://127.0.0.1:8080), which are added to those the client has.
 - A public client for MCP clients a person logs in through (`claude-code`): the authorization code flow with PKCE, back to a callback on the person's machine at port 8182 (`--callback-port`). A login lasts 7 days without use and 30 at most, so an MCP client's refresh token outlives a break (Keycloak's defaults are 30 minutes and 10 hours).
 - A client scope that writes the engine's URL (`--engine`, by default http://127.0.0.1:8081) into every token's audience. Keycloak can't yet bind a token to the server a client names without an experimental feature, so the scope does it.
 
 The engine takes a token only if it comes from the issuer, is signed with a key the issuer publishes, hasn't expired, and has the engine's own URL in its audience (`--audience`, by default the address the engine listens on). It fetches the issuer's keys at startup, and again only when a token names a key it hasn't seen, so Keycloak isn't asked anything for each request. A refusal says what was wrong: the token expired, is for another service, or names another issuer. Keycloak names itself after the address it was reached at, so the compose file fixes that address (`KC_HOSTNAME`), and the engine's `--issuer` has to be the same URL. With `$NETGPT_ENGINE_TOKEN` set too, the engine also takes that token, for programs not moved to Keycloak yet. With `--issuer` and no token, it takes nothing else.
+
+A token also needs one of NetGPT's roles. One with neither is refused (403), saying which to give; a viewer's command is refused (403 from the API, a failed tool call over MCP) with the role it needs. The engine logs who ran each command, and who was refused one, to stderr, however quiet the rest of its logging is:
+
+```
+2026-12-10 18:30:14 xspace was refused show on hq-core
+2026-12-10 18:30:18 ada ran show on hq-core: show version
+```
+
+The engine's own token, and the page's, may do everything. A person needs a role to sign in to the page too, and with an engine of its own, the page holds the model's tool calls to the role of whoever asked the question.
 
 With `--sign-in`, the page sends anyone not signed in to Keycloak, and Keycloak sends them back with a one-time code. The page's server trades the code for the person's tokens, keeps them in memory, and gives the browser a session cookie: the browser never holds a token. When the access token expires, the server renews it before it answers, so someone signed out at Keycloak is signed out of the page within one access token's life. A restart of the page signs everyone out of it, but signing in again needs no password while Keycloak's own session lasts. The **(i)** card says who is signed in, and its **Sign out** link signs out of Keycloak too. With `--engine`, a person reaches the engine as themselves: the page's API, and the tools the model calls answering their question, carry their own access token. The chat's own login is for what no person asked for. Everyone signed in shares the page's one conversation.
 

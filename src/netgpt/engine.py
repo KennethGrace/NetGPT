@@ -14,7 +14,9 @@ reads live, since a model troubleshooting needs what changed a second ago.
 
 The engine has faces, which only translate: the MCP server (netgpt.server) for
 models, and an HTTP API for any frontend. The facts, and the limits on what may be
-asked, are all here, so every face gets the same ones.
+asked, are all here, so every face gets the same ones. So is who may run a command
+(netgpt.roles): a face that knows who is asking says so, and the engine refuses a
+command to anyone without the operator role, and logs who ran each one.
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ import contextlib
 import ipaddress
 import logging
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
 from typing import Any, Literal, TypeVar
 
 import icmplib
@@ -53,6 +55,7 @@ from netgpt.primitives import (
     PingResult,
     Route,
 )
+from netgpt.roles import ASKING, COMMANDS_LOG, OPERATOR, Caller
 from netgpt.statistics import Chart, ChartError, Metric, Poller
 from netgpt.topology import (
     Layer, PlaneChoice, Topology, build_l3, build_ospf, build_topology, cables, ospf_mismatches, port_of,
@@ -82,6 +85,13 @@ T = TypeVar("T")
 
 class RequestError(ValueError):
     """A request the engine refuses before asking any device, such as a network it may not sweep."""
+
+
+class Forbidden(RequestError):
+    """A command the person or program asking may not run: they have no operator role."""
+
+
+commands = logging.getLogger(COMMANDS_LOG)
 
 
 class SharedReads:
@@ -142,6 +152,35 @@ class Engine:
         self.shared = shared
         # When the oldest answer this engine was handed was read, on the shared reads' clock.
         self.oldest: float | None = None
+        # Whose question the model is answering, for a page whose tools are in its own process: they reach the
+        # engine with no request of their own to say who is asking.
+        self.answering: Caller | None = None
+
+    @contextlib.contextmanager
+    def answering_for(self, caller: Caller | None) -> Iterator[None]:
+        """Answer caller's question until the block ends: the page answers one question at a time."""
+        self.answering = caller
+        try:
+            yield
+        finally:
+            self.answering = None
+
+    def asking(self) -> Caller | None:
+        """Who the engine is answering: the caller a face holds for its request, or else the one whose question it is."""
+        return ASKING.get() or self.answering
+
+    def _may_run(self, command: str) -> str:
+        """Who is running command, for the log, once they are known to be allowed: Forbidden if they aren't."""
+        caller = self.asking()
+        if caller is None:
+            return "a client with no login"
+        if not caller.may_run:
+            commands.warning("%s was refused %s", caller.name, command)
+            raise Forbidden(
+                f"{caller.name} may read the network but not run commands on its devices, such as {command}: that "
+                f"needs the {OPERATOR} role."
+            )
+        return caller.name
 
     def reading(self, shared: SharedReads) -> Engine:
         """An engine for one request that reads through shared: the same inventory, platforms, and poller."""
@@ -429,13 +468,17 @@ class Engine:
         One read-only CLI command's output, cut off after max_chars. Raises GuardError,
         InventoryError, and PlatformError.
         """
+        who = self._may_run(f"show on {device}")
         # Refuse a command before resolving credentials or opening a connection.
         platform_for(self.inventory, device, self.platforms).policy.check(command)
+        commands.info("%s ran show on %s: %s", who, device, command)
         async with connect_to(self.inventory, device, self.platforms) as platform:
             return await platform.show(command, max_chars)
 
     async def ping(self, device: str, destination: str, count: int = 3, network_instance: str = "default") -> PingResult:
         """Echo requests from a device, in one of its network instances. Raises InventoryError and PlatformError."""
+        who = self._may_run(f"ping from {device}")
+        commands.info("%s ran ping from %s to %s (network instance %s)", who, device, destination, network_instance)
         async with connect_to(self.inventory, device, self.platforms) as platform:
             return await platform.ping(destination, count, network_instance)
 
@@ -452,6 +495,7 @@ class Engine:
         host. Only networks inside the inventory's sweep networks, and no more than
         the limits. Raises RequestError, InventoryError, and PlatformError.
         """
+        who = self._may_run(f"ping_sweep of {network}")
         try:
             target = ipaddress.IPv4Network(network, strict=False)
         except ValueError as error:
@@ -462,6 +506,7 @@ class Engine:
             where = "" if device is None else " from a device"
             raise RequestError(f"{target} has {target.num_addresses} addresses; the limit{where} is {limit}.")
         addresses = [str(address) for address in target.hosts()] or [str(target.network_address)]
+        commands.info("%s ran ping_sweep of %s from %s", who, target, device or "the NetGPT host")
         if device is not None:
             async with connect_to(self.inventory, device, self.platforms) as platform:
                 results = await platform.ping_sweep(addresses, count or 1, network_instance)

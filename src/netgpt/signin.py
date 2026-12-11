@@ -11,7 +11,9 @@ and the server keeps the tokens in memory, renewing the access token as it
 expires. A session ends when the issuer won't renew it (the person signed out
 there, or was idle too long), when they sign out of the page, or when the server
 restarts; signing in again then takes no password while the issuer's own
-session lasts.
+session lasts. A person needs a NetGPT role (netgpt.roles) to sign in, read from
+their access token, and again each time it is renewed: one whose role was taken
+away is signed out.
 
 With --engine, a person's requests to the engine carry their own access token
 (Session is a TokenSource): the page's API, and the tools the model calls while
@@ -34,7 +36,8 @@ from urllib.parse import urlencode
 
 import httpx
 
-from netgpt.auth import ISSUER_TIMEOUT, RENEW_BEFORE, Caller, Issuer, LoginError, Refused, caller, read_login
+from netgpt.auth import ISSUER_TIMEOUT, RENEW_BEFORE, Issuer, LoginError, Refused, caller, read_login
+from netgpt.roles import Caller, roles_in
 
 # The cookie that ties a sign-in's return to the browser that started it, and how long a sign-in may take.
 PENDING_COOKIE = "netgpt_signing_in"
@@ -113,7 +116,12 @@ class Session:
                 return
             if not self._refresh:
                 raise SessionEnded(f"Your sign-in at {self._sign_in.issuer.url} can't be renewed: reload the page.")
-            self._keep(await self._sign_in.grant({"grant_type": "refresh_token", "refresh_token": self._refresh}))
+            answer = await self._sign_in.grant({"grant_type": "refresh_token", "refresh_token": self._refresh})
+            renewed = await self._sign_in.with_roles(self.caller, answer)
+            if not renewed.may_read:
+                raise SessionEnded(renewed.missing)
+            self.caller = renewed
+            self._keep(answer)
 
 
 class SignIn:
@@ -205,12 +213,26 @@ class SignIn:
             raise SignInError(f"The issuer's answer didn't check out: {refused.message}") from None
         if not secrets.compare_digest(str(claims.get("nonce", "")).encode(), pending.nonce.encode()):
             raise SignInError("The issuer's answer was for another sign-in.")
-        session = Session(self, caller(claims), answer)
+        who = await self.with_roles(caller(claims), answer)
+        if not who.may_read:
+            raise SignInError(f"You signed in at the issuer, but {who.missing}")
+        session = Session(self, who, answer)
         while len(self._sessions) >= MOST_SESSIONS:
             del self._sessions[next(iter(self._sessions))]
         sid = secrets.token_urlsafe(32)
         self._sessions[sid] = session
         return sid, session
+
+    async def with_roles(self, who: Caller, answer: dict[str, Any]) -> Caller:
+        """
+        who, with the roles in the access token the issuer just gave them. Keycloak writes the roles into access
+        tokens, not ID tokens; this one's audience is the engine, so any audience is taken.
+        """
+        try:
+            claims = await self.issuer.claims(str(answer["access_token"]), None)
+        except Refused as refused:
+            raise SignInError(f"The issuer's access token didn't check out: {refused.message}") from None
+        return Caller(who.name, who.person, roles_in(claims))
 
     async def session(self, sid: str) -> Session | None:
         """

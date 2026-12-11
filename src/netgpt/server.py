@@ -32,7 +32,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel, BeforeValidator, Field
 
-from netgpt import __version__
+from netgpt import __version__, roles
 from netgpt.engine import MAX_SHOW_CHARACTERS, Engine, RequestError
 from netgpt.filters import FilterError
 from netgpt.forwarding import ForwardingPath, TraceError
@@ -54,6 +54,7 @@ from netgpt.primitives import (
     PingResult,
     Route,
 )
+from netgpt.roles import CALLER_SCOPE
 from netgpt.statistics import (
     DEFAULT_INTERVAL, MAX_CHART_PORTS, RECENT_LOSS, Chart, ChartError, Metric, Poller, describe_chart, duration, poll_by_poll,
 )
@@ -288,10 +289,17 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
         return asked.get(max_answer)
 
     async def asking(context: ServerRequestContext[Any, Any], call_next: CallNext) -> HandlerResult:
-        """Hold the limit a request asks for while it is answered: the middleware wraps the handler's call."""
+        """
+        Hold the limit a request asks for while it is answered, and who is asking, where the gate in front of the
+        tools said (netgpt.service.ToolsGate): the middleware wraps the handler's call.
+        """
         held = asked.set(asked_limit(getattr(context.request, "headers", None), max_answer))
+        caller = getattr(context.request, "scope", {}).get(CALLER_SCOPE)
         try:
-            return await call_next(context)
+            if caller is None:
+                return await call_next(context)
+            with roles.asking(caller):
+                return await call_next(context)
         finally:
             asked.reset(held)
 

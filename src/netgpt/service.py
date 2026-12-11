@@ -41,6 +41,7 @@ from netgpt.api import COOKIE, HEADERS, build_api
 from netgpt.auth import ENGINE_SCOPE, Access, Issuer, Refused
 from netgpt.engine import Engine
 from netgpt.inventory import Inventory
+from netgpt.roles import CALLER_SCOPE, log_commands
 from netgpt.server import ANSWER_HEADER, DEFAULT_MAX_ANSWER, asked_limit, build_server
 from netgpt.statistics import DEFAULT_INTERVAL, Poller
 from netgpt.store import STORE_HELP, StoreError, check_store, open_store
@@ -117,7 +118,8 @@ class ToolsGate:
         if scope["type"] == "http":
             request = Request(scope)
             try:
-                await self.access.admit(request)
+                # The tools behind the gate find who is asking on the request, and hold them while they answer.
+                scope[CALLER_SCOPE] = await self.access.admit(request)
             except Refused as refused:
                 response = tools_refusal(refused.message, refused.status, LOGIN_REFUSED)
                 if refused.status == 401 and self.metadata is not None:
@@ -245,6 +247,8 @@ def main() -> None:
         parser.error("--poll-interval can't be negative; 0 turns polling off.")
 
     logging.basicConfig(level=args.log_level, stream=sys.stderr)
+    # Who ran each command is logged however quiet the rest is.
+    log_commands()
     inventory = Inventory.load(Path(args.inventory))
     statistics = None
     if args.poll_interval > 0:

@@ -301,10 +301,14 @@ def build_app(chat: Chat, token: str | None, engine: Engine | RemoteEngine, sign
 
     async def answer(question: str, events: asyncio.Queue[Event | None], asking: Session | None) -> None:
         """
-        Answer in the background, so the answer survives the page going away. Holds the lock throughout. A remote
-        engine's tools are called with the asking person's login, if they signed in through the issuer.
+        Answer in the background, so the answer survives the page going away. Holds the lock throughout. A person
+        signed in through the issuer is the one asking: a remote engine's tools are called with their login, and the
+        page's own engine checks their roles.
         """
-        acting = engine.login.acting_for(asking) if isinstance(engine, RemoteEngine) else contextlib.nullcontext()
+        if isinstance(engine, RemoteEngine):
+            acting: contextlib.AbstractContextManager[None] = engine.login.acting_for(asking)
+        else:
+            acting = engine.answering_for(asking.caller if asking is not None else None)
         try:
             with acting:
                 text = await chat.ask(question, StreamObserver(events))

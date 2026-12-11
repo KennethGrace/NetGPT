@@ -39,7 +39,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from netgpt.auth import Access, Refused
-from netgpt.engine import Engine, RequestError, SharedReads, Table
+from netgpt.engine import Engine, Forbidden, RequestError, SharedReads, Table
 from netgpt.filters import FilterError
 from netgpt.forwarding import TraceError
 from netgpt.guard import GuardError
@@ -47,6 +47,7 @@ from netgpt.inventory import InventoryError
 from netgpt.platforms import PlatformError
 from netgpt.platforms.base import UnsupportedError
 from netgpt.primitives import Collection, DeviceInfo, PingResult
+from netgpt.roles import asking
 from netgpt.statistics import MAX_CHART_PORTS, ChartError, Metric, Traffic
 from netgpt.store import StoreError
 from netgpt.topology import Layer, PlaneChoice
@@ -228,7 +229,10 @@ def refusal(message: str, status: int) -> JSONResponse:
 
 
 def unadmitted(refused: Refused) -> JSONResponse:
-    """The answer to a request without a login: 401 asks for a bearer token, and 503 says the issuer can't be asked."""
+    """
+    The answer to a request without a login: 401 asks for a bearer token, 403 says the login has no role, and 503 says
+    the issuer can't be asked.
+    """
     response = refusal(refused.message, refused.status)
     if refused.status == 401:
         response.headers["WWW-Authenticate"] = "Bearer"
@@ -251,14 +255,18 @@ def build_api(engine: Engine, access: str | Access, shared: SharedReads | None =
         access = Access(access, cookie=COOKIE)
     schema = written()
 
-    async def respond(request: Request, handler: Handler, asking: Engine) -> Response:
+    async def respond(request: Request, handler: Handler, reader: Engine) -> Response:
         """The handler's record, or the refusal that says why there isn't one."""
         try:
-            await access.admit(request)
+            caller = await access.admit(request)
         except Refused as refused:
             return unadmitted(refused)
         try:
-            found = await handler(request, asking)
+            # The engine checks who is asking before it runs a command.
+            with asking(caller):
+                found = await handler(request, reader)
+        except Forbidden as error:
+            return refusal(str(error), 403)
         except REFUSED as error:
             return refusal(str(error), 400)
         except UNSUPPORTED as error:
@@ -275,10 +283,10 @@ def build_api(engine: Engine, access: str | Access, shared: SharedReads | None =
 
         async def answer(request: Request) -> Response:
             live = "no-cache" in request.headers.get("cache-control", "").lower()
-            asking = engine if live else engine.reading(shared)
-            response = await respond(request, handler, asking)
+            reader = engine if live else engine.reading(shared)
+            response = await respond(request, handler, reader)
             if response.status_code == 200:
-                response.headers["Age"] = str(0 if asking.oldest is None else max(0, math.floor(shared.clock() - asking.oldest)))
+                response.headers["Age"] = str(0 if reader.oldest is None else max(0, math.floor(shared.clock() - reader.oldest)))
             return response
 
         return Route(path, answer)

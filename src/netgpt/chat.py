@@ -35,6 +35,7 @@ from netgpt.auth import LoginError
 from netgpt.engine import Engine
 from netgpt.inventory import Inventory
 from netgpt.remote import CREDENTIALS_ENV, CREDENTIALS_HELP, RemoteEngine, RemoteError, engine_login
+from netgpt.roles import log_commands
 from netgpt.server import build_server, tokens_in
 from netgpt.service import listen_address
 from netgpt.statistics import DEFAULT_INTERVAL, Poller
@@ -541,6 +542,8 @@ async def run(args: argparse.Namespace) -> int:
 
             from netgpt.signin import SignIn
 
+            # The page's people run commands through the model: who ran each is logged.
+            log_commands()
             host, port = args.web
             if args.sign_in is not None:
                 try:
