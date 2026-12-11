@@ -65,9 +65,12 @@ class Clock:
 
 @pytest.fixture
 async def engine(inventory: Inventory, counter_reads: dict[str, int]) -> Engine:
-    """An engine on the fake platform whose poller has polled three times, 30 seconds apart."""
+    """
+    An engine on the fake platform whose poller has polled three times, 30 seconds apart.
+    It reads no tables while polling, so the tests count only the tables the API reads.
+    """
     now = [1000.0]
-    poller = Poller(inventory, platforms={"fake": FakePlatform}, interval=30, clock=lambda: now[0])
+    poller = Poller(inventory, platforms={"fake": FakePlatform}, interval=30, clock=lambda: now[0], history=False)
     for _ in range(3):
         await poller.poll()
         now[0] += 30

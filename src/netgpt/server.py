@@ -37,6 +37,7 @@ from netgpt.engine import MAX_SHOW_CHARACTERS, Engine, RequestError
 from netgpt.filters import FilterError
 from netgpt.forwarding import ForwardingPath, TraceError
 from netgpt.guard import GuardError
+from netgpt.history import HISTORY_HELP
 from netgpt.inventory import Inventory, InventoryError
 from netgpt.platforms import PlatformError
 from netgpt.primitives import (
@@ -724,6 +725,7 @@ def main() -> None:
         "0 turns polling, and the tool, off (default: %(default)g).",
     )
     parser.add_argument("--store", metavar="memory|URL", help=STORE_HELP)
+    parser.add_argument("--no-history", dest="history", action="store_false", help=HISTORY_HELP)
     parser.add_argument(
         "--max-answer",
         type=int,
@@ -749,6 +751,6 @@ def main() -> None:
             asyncio.run(check_store(store))
         except StoreError as error:
             parser.error(str(error))
-        statistics = Poller(inventory, interval=args.poll_interval, store=store)
+        statistics = Poller(inventory, interval=args.poll_interval, store=store, history=args.history)
     server = build_server(Engine(inventory, statistics=statistics), max_answer=args.max_answer or None)
     server.run("stdio")

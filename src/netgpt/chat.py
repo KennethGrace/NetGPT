@@ -33,6 +33,7 @@ from prompt_toolkit import PromptSession
 from netgpt import REPOSITORY, __version__
 from netgpt.auth import LoginError
 from netgpt.engine import Engine
+from netgpt.history import HISTORY_HELP
 from netgpt.inventory import Inventory
 from netgpt.remote import CREDENTIALS_ENV, CREDENTIALS_HELP, RemoteEngine, RemoteError, engine_login
 from netgpt.roles import log_commands
@@ -536,7 +537,7 @@ async def run(args: argparse.Namespace) -> int:
             except StoreError as error:
                 progress(str(error), RED)
                 return 1
-            statistics = Poller(inventory, interval=interval, store=store)
+            statistics = Poller(inventory, interval=interval, store=store, history=args.history)
         engine = Engine(inventory, statistics=statistics)
         tools = Client(build_server(engine, display=display, max_answer=answer_limit(args.context)))
     async with tools as client, httpx.AsyncClient(base_url=args.ollama, timeout=timeout) as http:
@@ -636,6 +637,7 @@ def main() -> None:
         f"0 turns polling, and the tool, off (default: {DEFAULT_INTERVAL:g}).",
     )
     parser.add_argument("--store", metavar="memory|URL", help=STORE_HELP)
+    parser.add_argument("--no-history", dest="history", action="store_false", help=HISTORY_HELP)
     parser.add_argument(
         "--engine",
         metavar="URL",
@@ -667,8 +669,8 @@ def main() -> None:
     parser.add_argument("--log-level", default="ERROR", help="Logging level, written to stderr.")
     args = parser.parse_args()
     if args.engine:
-        if args.poll_interval is not None or args.store:
-            parser.error("With --engine, the engine polls: give --poll-interval and --store to netgpt-engine.")
+        if args.poll_interval is not None or args.store or not args.history:
+            parser.error("With --engine, the engine polls: give --poll-interval, --store, and --no-history to netgpt-engine.")
         try:
             args.login = engine_login(args.engine_credentials)
         except LoginError as error:

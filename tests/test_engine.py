@@ -70,9 +70,11 @@ async def test_an_engine_polls_only_while_a_face_holds_it_running(inventory: Inv
 async def test_traffic_finds_each_cable_from_lldp_and_says_what_was_lost_on_it(
     inventory: Inventory, counter_reads: dict[str, int]
 ) -> None:
-    poller = Poller(inventory, platforms={"fake": CabledPlatform}, interval=30)
+    now = [1000.0]
+    poller = Poller(inventory, platforms={"fake": CabledPlatform}, interval=30, clock=lambda: now[0])
     engine = Engine(inventory, platforms={"fake": CabledPlatform}, statistics=poller)
     await poller.poll()
+    now[0] += 30
     await poller.poll()
     found = await engine.traffic(["leaf2"])
     [port] = found.items

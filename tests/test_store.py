@@ -15,7 +15,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 
 import pytest
 
-from netgpt.primitives import InterfaceCounters, QueueCounters
+from netgpt.primitives import InterfaceCounters, OspfNeighbor, QueueCounters
 from netgpt.store import MemoryStore, QueueRate, Store, StoreError, rate
 
 TEST_STORE = os.environ.get("NETGPT_TEST_STORE")
@@ -122,6 +122,14 @@ def queue(
         device="leaf1", interface=interface, queue=name, forwarding_classes=classes or [f"fc{name[-1]}"],
         transmitted_packets=sent, transmitted_octets=sent * 1500, dropped_packets=dropped, dropped_octets=dropped * 1000,
     )
+
+
+def ospf(state: str, uptime: int = 100, device: str = "hq-core") -> list[OspfNeighbor]:
+    """A router's one OSPF neighbor, in a state, up for some seconds."""
+    return [OspfNeighbor(
+        device=device, network_instance="default", area="0.0.0.0", interface="ethernet-1/1.0", router_id="10.0.0.2",
+        state=state, uptime_seconds=uptime,
+    )]
 
 
 def told(rates: list[QueueRate]) -> list[tuple]:
@@ -347,6 +355,132 @@ async def test_queue_intervals_older_than_the_window_are_forgotten_in_memory() -
     for at in (0, 30, 60, 90, 120):
         await store.add_queues(at, [queue("unicast-0", at)])
     assert [found.end for found in await store.queue_rates("leaf1", "ethernet-1/1", since=-1)] == [60, 90, 120]
+
+
+@pytest.mark.anyio
+async def test_a_table_that_reads_the_same_is_one_snapshot_seen_again_and_a_change_begins_the_next(
+    make_store: MakeStore,
+) -> None:
+    store = await make_store(3600)
+    for offset, state, uptime in [(0, "full", 100), (30, "full", 130), (60, "init", 0), (90, "full", 5)]:
+        await store.keep_tables(START + offset, "hq-core", {"ospf_neighbors": ospf(state, uptime)}, longest=90)
+    found = await store.snapshots(START)
+    assert [(kept.at - START, kept.seen - START, [row["state"] for row in kept.rows or []]) for kept in found] == [
+        (0, 30, ["full"]),
+        (60, 60, ["init"]),
+        (90, 90, ["full"]),
+    ]
+    # The first and the last read alike, uptimes aside, so they name the same rows.
+    assert found[0].digest == found[2].digest != found[1].digest
+
+
+@pytest.mark.anyio
+async def test_a_device_that_couldn_t_be_read_is_a_gap_in_its_tables_not_a_change(make_store: MakeStore) -> None:
+    store = await make_store(3600)
+    refused = "hq-core: connection refused"
+    for offset, read in [(0, ospf("full")), (30, refused), (60, refused), (90, ospf("full"))]:
+        await store.keep_tables(START + offset, "hq-core", {"ospf_neighbors": read}, longest=90)
+    found = await store.snapshots(START)
+    assert [(kept.at - START, kept.seen - START, kept.error) for kept in found] == [
+        (0, 0, None),
+        (30, 60, refused),
+        (90, 90, None),
+    ]
+    assert found[0].digest == found[2].digest and (found[1].digest, found[1].rows) == (None, None)
+
+
+@pytest.mark.anyio
+async def test_a_table_read_again_after_a_long_gap_begins_a_new_snapshot_so_the_gap_shows(make_store: MakeStore) -> None:
+    store = await make_store(3600)
+    await store.keep_tables(START, "hq-core", {"ospf_neighbors": ospf("full")}, longest=90)
+    await store.keep_tables(START + 600, "hq-core", {"ospf_neighbors": ospf("full", 700)}, longest=90)
+    found = await store.snapshots(START)
+    assert [(kept.at - START, kept.seen - START) for kept in found] == [(0, 0), (600, 600)]
+    assert found[0].digest == found[1].digest
+
+
+@pytest.mark.anyio
+async def test_snapshots_begin_with_the_one_current_at_the_moment_and_narrow_to_the_devices_and_tables_named(
+    make_store: MakeStore,
+) -> None:
+    store = await make_store(3600)
+    for offset, state in [(0, "full"), (60, "init"), (120, "full")]:
+        await store.keep_tables(START + offset, "hq-core", {"lldp_neighbors": [], "ospf_neighbors": ospf(state)}, longest=90)
+        await store.keep_tables(START + offset, "ops-core", {"ospf_neighbors": ospf("full", device="ops-core")}, longest=90)
+    found = await store.snapshots(START + 90, until=START + 100)
+    assert [(kept.device, kept.table, kept.at - START, kept.seen - START) for kept in found] == [
+        ("hq-core", "lldp_neighbors", 0, 120),
+        ("hq-core", "ospf_neighbors", 60, 60),
+        ("ops-core", "ospf_neighbors", 0, 120),
+    ]
+    found = await store.snapshots(START + 90, devices=["hq-core"], tables=["ospf_neighbors"])
+    assert [(kept.at - START, [row["state"] for row in kept.rows or []]) for kept in found] == [(60, ["init"]), (120, ["full"])]
+
+
+@pytest.mark.anyio
+async def test_snapshots_that_stopped_being_current_before_the_window_are_forgotten_in_memory_but_not_the_latest() -> None:
+    store = MemoryStore(3600)
+    await store.keep_tables(START, "hq-core", {"ospf_neighbors": ospf("full"), "lldp_neighbors": []})
+    await store.keep_tables(START + 30, "hq-core", {"ospf_neighbors": ospf("init")})
+    await store.keep_tables(START + 4000, "hq-core", {"ospf_neighbors": ospf("full")})
+    found = await store.snapshots(0)
+    # LLDP was read once, long ago, and is still what is known of it.
+    assert [(kept.table, kept.at - START) for kept in found] == [("lldp_neighbors", 0), ("ospf_neighbors", 4000)]
+
+
+@pytest.mark.anyio
+async def test_a_table_kept_in_timescaledb_is_seen_again_after_a_restart(timescale: MakeStore) -> None:
+    before = await timescale(3600)
+    await before.keep_tables(START, "hq-core", {"ospf_neighbors": ospf("full")}, longest=90)
+    await before.close()
+    after = await timescale(3600)
+    await after.keep_tables(START + 30, "hq-core", {"ospf_neighbors": ospf("full", 130)}, longest=90)
+    assert [(kept.at - START, kept.seen - START) for kept in await after.snapshots(START)] == [(0, 30)]
+
+
+@pytest.mark.anyio
+async def test_timescaledb_keeps_a_table_flapping_between_two_states_as_two_sets_of_rows(timescale: MakeStore) -> None:
+    import psycopg
+
+    from netgpt.store import TimescaleStore
+
+    store = await timescale(3600)
+    assert isinstance(store, TimescaleStore)
+    for offset in range(0, 300, 30):
+        await store.keep_tables(START + offset, "hq-core", {"ospf_neighbors": ospf("full" if offset % 60 else "init")})
+    async with await psycopg.AsyncConnection.connect(store.url) as connection:
+        [(snapshots,)] = await (await connection.execute("SELECT count(*) FROM table_snapshots")).fetchall()
+        [(rows,)] = await (await connection.execute("SELECT count(*) FROM table_rows")).fetchall()
+    assert (snapshots, rows) == (10, 2)
+
+
+@pytest.mark.anyio
+async def test_timescaledb_forgets_snapshots_long_after_they_stopped_being_current_but_not_a_table_s_latest(
+    timescale: MakeStore,
+) -> None:
+    import psycopg
+
+    from netgpt.store import TimescaleStore
+
+    # Stamped in 2000, so they stopped being current long before the store's window. table_snapshots isn't a
+    # hypertable, so no TimescaleDB job drops them during the test: only the store, when it opens.
+    old = 946_684_800
+    store = await timescale(3600)
+    await store.keep_tables(old, "hq-core", {"ospf_neighbors": ospf("full")}, longest=90)
+    await store.keep_tables(old + 30, "hq-core", {"ospf_neighbors": ospf("init")}, longest=90)
+    await store.keep_tables(old, "ops-core", {"ospf_neighbors": ospf("full", device="ops-core")}, longest=90)
+    await store.close()
+    again = await timescale(3600)
+    assert isinstance(again, TimescaleStore)
+    found = await again.snapshots(0)
+    assert [(kept.device, kept.at - old, [row["state"] for row in kept.rows or []]) for kept in found] == [
+        ("hq-core", 30, ["init"]),
+        ("ops-core", 0, ["full"]),
+    ]
+    async with await psycopg.AsyncConnection.connect(again.url) as connection:
+        [(rows,)] = await (await connection.execute("SELECT count(*) FROM table_rows")).fetchall()
+    # hq-core's full neighbor went with its snapshot.
+    assert rows == 2
 
 
 @pytest.mark.anyio

@@ -40,6 +40,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from netgpt.api import COOKIE, HEADERS, build_api
 from netgpt.auth import ENGINE_SCOPE, Access, Issuer, Refused
 from netgpt.engine import Engine
+from netgpt.history import HISTORY_HELP
 from netgpt.inventory import Inventory
 from netgpt.roles import CALLER_SCOPE, log_commands
 from netgpt.server import ANSWER_HEADER, DEFAULT_MAX_ANSWER, asked_limit, build_server
@@ -211,6 +212,7 @@ def main() -> None:
         "interface_traffic tool read. 0 turns polling, and those, off (default: %(default)g).",
     )
     parser.add_argument("--store", metavar="memory|URL", help=STORE_HELP)
+    parser.add_argument("--no-history", dest="history", action="store_false", help=HISTORY_HELP)
     parser.add_argument(
         "--max-answer",
         type=int,
@@ -258,7 +260,7 @@ def main() -> None:
             asyncio.run(check_store(store))
         except StoreError as error:
             parser.error(str(error))
-        statistics = Poller(inventory, interval=args.poll_interval, store=store)
+        statistics = Poller(inventory, interval=args.poll_interval, store=store, history=args.history)
     host, port = args.listen
     where = f"http://[{host}]:{port}" if ":" in host else f"http://{host}:{port}"
     token = os.environ.get(TOKEN_ENV) or None

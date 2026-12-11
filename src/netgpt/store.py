@@ -17,6 +17,12 @@ Each port's output queues are kept the same way, beside it: their counters, what
 sent and dropped in each interval, and the rollups of those. A queue that has never
 carried anything isn't kept (SR Linux has 16 a port, and most are never used), nor is
 an interval in which a queue carried nothing.
+
+The devices' tables are kept too, when they change (netgpt.history): each device's
+table is a snapshot from the moment it first read that way to the last, and a read
+that differs, or a device that couldn't be read, begins the next. TimescaleDB keeps
+each distinct table's rows once, by their digest, so a table flapping between two
+states costs a row a flap.
 """
 
 from __future__ import annotations
@@ -24,11 +30,14 @@ from __future__ import annotations
 import math
 from abc import ABC, abstractmethod
 from collections import deque
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, TypeVar
 
+from pydantic import BaseModel
+
+from netgpt.history import Snapshot, digest, stable
 from netgpt.primitives import InterfaceCounters, QueueCounters
 
 DAY = 24 * 3600.0
@@ -42,6 +51,9 @@ DATABASE_WINDOW = 7 * DAY
 ROLLUPS = {300: 90 * DAY, 3600: 730 * DAY}
 # Every rollup's step is a whole number of these.
 SHORTEST_STEP = 300
+# How long TimescaleStore keeps a table's snapshots after they stopped being current: as long as the longest rollup.
+# A table's latest snapshot is kept however old it is.
+TABLE_WINDOW = max(ROLLUPS.values())
 
 # The counters, in InterfaceCounters' order, as each sample's columns.
 COUNTERS = (
@@ -269,6 +281,8 @@ class Store(ABC):
         # Each port's latest sample, which the next one's interval starts from, and each output queue's.
         self._latest: dict[tuple[str, str], Sample] = {}
         self._latest_queues: dict[tuple[str, str, str], QueueSample] = {}
+        # Each device's tables' latest snapshots, without their rows: the digest is enough to tell a change.
+        self._latest_tables: dict[tuple[str, str], Snapshot] = {}
 
     @property
     def reach(self) -> float:
@@ -324,8 +338,42 @@ class Store(ABC):
             if key not in self._latest_queues or self._latest_queues[key].at <= sample.at:
                 self._latest_queues[key] = sample
 
+    async def keep_tables(
+        self, at: float, device: str, tables: Mapping[str, Sequence[BaseModel] | str], longest: float | None = None
+    ) -> None:
+        """
+        Keep one poll's tables from a device, read by a moment: each table's rows, or the
+        error reading it failed with. A table that reads as it did last time is the same
+        snapshot, seen again, unless the last time was more than longest seconds ago:
+        then nothing is known of the time between, and a new snapshot begins, so the gap
+        shows. Any other read begins a new snapshot.
+        """
+        keys = [(device, table) for table in tables]
+        if missing := [key for key in keys if key not in self._latest_tables]:
+            self._latest_tables.update(await self._recall_tables(missing, at))
+        new: list[Snapshot] = []
+        seen: list[Snapshot] = []
+        for table, read in tables.items():
+            rows = None if isinstance(read, str) else stable(table, read)
+            named, error = (None, read) if isinstance(read, str) else (digest(rows or []), None)
+            latest = self._latest_tables.get((device, table))
+            if latest is not None and (latest.digest, latest.error) == (named, error) and measurable(at - latest.seen, longest):
+                seen.append(replace(latest, seen=at))
+            elif latest is None or latest.seen < at:
+                new.append(Snapshot(device, table, at, at, named, rows, error))
+        await self._keep_tables(new, seen)
+        for kept in [*new, *seen]:
+            self._latest_tables[(kept.device, kept.table)] = replace(kept, rows=None)
+
     async def _recall(self, ports: Sequence[tuple[str, str]], before: float) -> dict[tuple[str, str], Sample]:
         """Each port's latest sample kept before a moment, for ports this store hasn't had a sample of since it opened."""
+        return {}
+
+    async def _recall_tables(self, keys: Sequence[tuple[str, str]], before: float) -> dict[tuple[str, str], Snapshot]:
+        """
+        Each (device, table)'s latest snapshot begun before a moment, rows left out, for
+        tables this store hasn't kept since it opened.
+        """
         return {}
 
     async def _recall_queues(
@@ -341,6 +389,28 @@ class Store(ABC):
     @abstractmethod
     async def _keep_queues(self, samples: Sequence[QueueSample], rates: Sequence[QueueRate]) -> None:
         """Keep one poll's queue samples that have carried something, and the intervals in which a queue did."""
+
+    @abstractmethod
+    async def _keep_tables(self, new: Sequence[Snapshot], seen: Sequence[Snapshot]) -> None:
+        """
+        Keep one device's poll of its tables: the snapshots it begins, with their rows,
+        and the latest snapshots it read again, each with its seen moved on (no rows).
+        """
+
+    @abstractmethod
+    async def snapshots(
+        self,
+        since: float,
+        until: float | None = None,
+        devices: Collection[str] | None = None,
+        tables: Collection[str] | None = None,
+    ) -> list[Snapshot]:
+        """
+        The devices' tables from a moment on, with their rows: for each device and table
+        asked for (every one kept, if none are named), the snapshot current at since
+        (the last begun at or before it, which may have stopped being seen before it),
+        then each begun after it, up to until. In order of device, table, and time.
+        """
 
     @abstractmethod
     async def ports(self) -> list[tuple[str, str]]:
@@ -386,6 +456,8 @@ class MemoryStore(Store):
         # Each port's queue intervals, every queue's together, and each queue's forwarding classes.
         self._queue_rates: dict[tuple[str, str], deque[QueueRate]] = {}
         self._classes: dict[tuple[str, str], dict[str, list[str]]] = {}
+        # Each device's tables' snapshots, oldest first, by (device, table).
+        self._snapshots: dict[tuple[str, str], deque[Snapshot]] = {}
 
     async def _keep(self, samples: Sequence[Sample], rates: Sequence[Rate | None]) -> None:
         for sample, found in zip(samples, rates):
@@ -411,6 +483,33 @@ class MemoryStore(Store):
             for intervals in self._queue_rates.values():
                 while intervals and intervals[0].end < oldest:
                     intervals.popleft()
+
+    async def _keep_tables(self, new: Sequence[Snapshot], seen: Sequence[Snapshot]) -> None:
+        for kept in seen:
+            series = self._snapshots.get((kept.device, kept.table))
+            if series and series[-1].at == kept.at:
+                series[-1] = replace(series[-1], seen=kept.seen)
+        for kept in new:
+            series = self._snapshots.setdefault((kept.device, kept.table), deque())
+            series.append(kept)
+            # A table's latest snapshot is kept however old it is: it is still what the table says.
+            while len(series) > 1 and series[0].seen < kept.at - self.window:
+                series.popleft()
+
+    async def snapshots(
+        self,
+        since: float,
+        until: float | None = None,
+        devices: Collection[str] | None = None,
+        tables: Collection[str] | None = None,
+    ) -> list[Snapshot]:
+        found: list[Snapshot] = []
+        for (device, table), series in sorted(self._snapshots.items()):
+            if (devices is not None and device not in devices) or (tables is not None and table not in tables):
+                continue
+            begun = [kept for kept in series if kept.at <= since][-1:]
+            found.extend([*begun, *(kept for kept in series if since < kept.at and (until is None or kept.at <= until))])
+        return found
 
     async def ports(self) -> list[tuple[str, str]]:
         return list(self._samples)
@@ -624,6 +723,24 @@ class TimescaleStore(Store):
         for table, seconds in keeps.items():
             await connection.execute(f"SELECT remove_retention_policy('{table}', if_exists => TRUE)")
             await connection.execute(f"SELECT add_retention_policy('{table}', %s)", (timedelta(seconds=seconds),))
+        # The devices' tables: each distinct table's rows once, by their digest, and each snapshot of a device's table
+        # naming them (or the error reading it failed with). Snapshots are few, one a change, so they aren't a
+        # hypertable, and TimescaleDB's retention would drop a table's latest snapshot if it stayed current long enough.
+        await connection.execute("CREATE TABLE IF NOT EXISTS table_rows (digest text PRIMARY KEY, rows jsonb NOT NULL)")
+        await connection.execute(
+            "CREATE TABLE IF NOT EXISTS table_snapshots (device text NOT NULL, table_name text NOT NULL, "
+            "at timestamptz NOT NULL, seen timestamptz NOT NULL, digest text, error text, PRIMARY KEY (device, table_name, at))"
+        )
+        await connection.execute("CREATE INDEX IF NOT EXISTS table_snapshots_digest ON table_snapshots (digest)")
+        # Snapshots stop being kept TABLE_WINDOW after they stopped being current, and rows once no snapshot names them.
+        await connection.execute(
+            "DELETE FROM table_snapshots s WHERE seen < now() - %s AND EXISTS (SELECT 1 FROM table_snapshots later "
+            "WHERE later.device = s.device AND later.table_name = s.table_name AND later.at > s.at)",
+            (timedelta(seconds=max(self.window, TABLE_WINDOW)),),
+        )
+        await connection.execute(
+            "DELETE FROM table_rows r WHERE NOT EXISTS (SELECT 1 FROM table_snapshots s WHERE s.digest = r.digest)"
+        )
 
     async def close(self) -> None:
         if self._pool is not None:
@@ -744,6 +861,88 @@ class TimescaleStore(Store):
         except Error as error:
             at = samples[0].at if samples else 0
             raise StoreError(f"Couldn't keep the samples from {at:.0f}: {error}") from None
+
+    async def _recall_tables(self, keys: Sequence[tuple[str, str]], before: float) -> dict[tuple[str, str], Snapshot]:
+        from psycopg import Error
+
+        query = (
+            "SELECT k.device, k.table_name, s.at, s.seen, s.digest, s.error "
+            "FROM unnest(%s::text[], %s::text[]) AS k(device, table_name) CROSS JOIN LATERAL (SELECT * FROM table_snapshots "
+            "WHERE device = k.device AND table_name = k.table_name AND at < %s ORDER BY at DESC LIMIT 1) s"
+        )
+        devices, tables = [device for device, _ in keys], [table for _, table in keys]
+        try:
+            async with self._ready().connection() as connection:
+                rows = await (await connection.execute(query, (devices, tables, timestamp(before)))).fetchall()
+        except Error as error:
+            raise StoreError(f"Couldn't read the tables' latest snapshots before {before:.0f}: {error}") from None
+        return {
+            (device, table): Snapshot(device, table, at.timestamp(), seen.timestamp(), named, None, error)
+            for device, table, at, seen, named, error in rows
+        }
+
+    async def _keep_tables(self, new: Sequence[Snapshot], seen: Sequence[Snapshot]) -> None:
+        from psycopg import Error
+        from psycopg.types.json import Jsonb
+
+        if not new and not seen:
+            return
+        rows = {kept.digest: kept.rows for kept in new if kept.digest is not None and kept.rows is not None}
+        try:
+            async with self._ready().connection() as connection:
+                async with connection.cursor() as cursor:
+                    await cursor.executemany(
+                        "INSERT INTO table_rows (digest, rows) VALUES (%s, %s) ON CONFLICT (digest) DO NOTHING",
+                        [(named, Jsonb(found)) for named, found in rows.items()],
+                    )
+                    await cursor.executemany(
+                        "INSERT INTO table_snapshots (device, table_name, at, seen, digest, error) "
+                        "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                        [(kept.device, kept.table, timestamp(kept.at), timestamp(kept.seen), kept.digest, kept.error)
+                         for kept in new],
+                    )
+                    await cursor.executemany(
+                        "UPDATE table_snapshots SET seen = greatest(seen, %s) WHERE device = %s AND table_name = %s AND at = %s",
+                        [(timestamp(kept.seen), kept.device, kept.table, timestamp(kept.at)) for kept in seen],
+                    )
+        except Error as error:
+            first = (new or seen)[0]
+            raise StoreError(f"Couldn't keep {first.device}'s tables from {first.seen:.0f}: {error}") from None
+
+    async def snapshots(
+        self,
+        since: float,
+        until: float | None = None,
+        devices: Collection[str] | None = None,
+        tables: Collection[str] | None = None,
+    ) -> list[Snapshot]:
+        from psycopg import Error
+
+        # Ordered as Python orders text, as MemoryStore does, rather than by the database's collation.
+        query = (
+            "WITH asked AS (SELECT * FROM table_snapshots WHERE (%(devices)s::text[] IS NULL OR device = ANY(%(devices)s)) "
+            "AND (%(tables)s::text[] IS NULL OR table_name = ANY(%(tables)s))) "
+            "SELECT s.device, s.table_name, s.at, s.seen, s.digest, s.error, r.rows FROM ("
+            "(SELECT DISTINCT ON (device, table_name) * FROM asked WHERE at <= %(since)s ORDER BY device, table_name, at DESC) "
+            "UNION ALL (SELECT * FROM asked WHERE at > %(since)s AND (%(until)s::timestamptz IS NULL OR at <= %(until)s))"
+            ") s LEFT JOIN table_rows r ON r.digest = s.digest "
+            'ORDER BY s.device COLLATE "C", s.table_name COLLATE "C", s.at'
+        )
+        values = {
+            "devices": None if devices is None else list(devices),
+            "tables": None if tables is None else list(tables),
+            "since": timestamp(since),
+            "until": None if until is None else timestamp(until),
+        }
+        try:
+            async with self._ready().connection() as connection:
+                rows = await (await connection.execute(query, values)).fetchall()
+        except Error as error:
+            raise StoreError(f"Couldn't read the tables' snapshots: {error}") from None
+        return [
+            Snapshot(device, table, at.timestamp(), seen.timestamp(), named, found, error)
+            for device, table, at, seen, named, error, found in rows
+        ]
 
     async def ports(self) -> list[tuple[str, str]]:
         from psycopg import Error

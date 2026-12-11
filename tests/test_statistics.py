@@ -12,7 +12,8 @@ from collections.abc import Sequence
 import pytest
 
 from netgpt.inventory import Inventory
-from netgpt.primitives import CableLoss, InterfaceCounters, QueueDrops
+from netgpt.platforms import PlatformError
+from netgpt.primitives import CableLoss, Interface, InterfaceCounters, OspfNeighbor, QueueDrops
 from netgpt.statistics import (
     RECENT_LOSS, ChartError, Packets, Poller, cable_loss, describe_chart, duration, packets, per, speed_name, step_for,
 )
@@ -385,3 +386,104 @@ def test_an_interval_with_a_reset_or_a_gap_isnt_counted_and_errors_are_added_whe
     samples = [sample(0, 100), sample(30, 200, 5), sample(60, 50), sample(90, 150), sample(300, 900)]
     assert packets(samples, longest=90, add_errors=True) == [Packets(0, 30, 100, 105), Packets(60, 90, 100, 100)]
     assert packets(samples, longest=90, add_errors=False) == [Packets(0, 30, 100, 100), Packets(60, 90, 100, 100)]
+
+
+class RoutedPlatform(FakePlatform):
+    """
+    The fake platform with interfaces: a routed one in the default network instance
+    and one in blue, and a bridged one in a MAC-VRF. Its OSPF can't be read yet, and
+    each time it is asked, it says so.
+    """
+
+    asked_for_ospf: list[str] = []
+
+    async def interfaces(self) -> list[Interface]:
+        return [
+            Interface(device=self.device.name, name="ethernet-1/49.0", network_instance="default", mode="routed"),
+            Interface(device=self.device.name, name="ethernet-1/2.0", network_instance="blue", mode="routed"),
+            Interface(device=self.device.name, name="ethernet-1/1.0", network_instance="mac-vrf-1", mode="bridged"),
+        ]
+
+    async def ospf_neighbors(self) -> list[OspfNeighbor]:
+        RoutedPlatform.asked_for_ospf.append(self.device.name)
+        return await super().ospf_neighbors()
+
+
+class RefusingAfterOnePlatform(FakePlatform):
+    """The fake platform, whose devices answer one poll and refuse every connection after it."""
+
+    async def interface_counters(self) -> list[InterfaceCounters]:
+        if FakePlatform.counter_reads.get(self.device.name):
+            raise PlatformError(f"{self.device.name}: connection refused")
+        return await super().interface_counters()
+
+
+@pytest.mark.anyio
+async def test_each_poll_reads_the_tables_and_the_store_keeps_each_once_while_it_reads_the_same(
+    inventory: Inventory, counter_reads: dict[str, int]
+) -> None:
+    clock = Clock()
+    polls = poller(inventory, clock)
+    for _ in range(3):
+        await polls.poll()
+        clock.now += 30
+    found = await polls.store.snapshots(0)
+    # The fake platform reads LLDP and routes, and nothing else. broken's counters fail, and its tables aren't read.
+    assert [(kept.device, kept.table, kept.at, kept.seen) for kept in found] == [
+        ("leaf1", "lldp_neighbors", 1000, 1060),
+        ("leaf1", "routes", 1000, 1060),
+        ("leaf2", "lldp_neighbors", 1000, 1060),
+        ("leaf2", "routes", 1000, 1060),
+    ]
+    assert counter_reads == {"leaf1": 3, "leaf2": 3}
+
+
+@pytest.mark.anyio
+async def test_routes_are_read_for_each_network_instance_a_routed_interface_is_in(
+    inventory: Inventory, counter_reads: dict[str, int]
+) -> None:
+    polls = Poller(inventory, platforms={"fake": RoutedPlatform}, interval=30, clock=Clock())
+    await polls.poll()
+    [routes] = await polls.store.snapshots(0, devices=["leaf1"], tables=["routes"])
+    assert sorted({row["network_instance"] for row in routes.rows or []}) == ["blue", "default"]
+
+
+@pytest.mark.anyio
+async def test_a_table_the_platform_can_t_read_isn_t_kept_or_asked_for_again(
+    inventory: Inventory, counter_reads: dict[str, int]
+) -> None:
+    RoutedPlatform.asked_for_ospf = []
+    clock = Clock()
+    polls = Poller(inventory, platforms={"fake": RoutedPlatform}, interval=30, clock=clock)
+    for _ in range(2):
+        await polls.poll()
+        clock.now += 30
+    assert RoutedPlatform.asked_for_ospf == ["leaf1", "leaf2"]
+    assert {kept.table for kept in await polls.store.snapshots(0)} == {"lldp_neighbors", "interfaces", "routes"}
+
+
+@pytest.mark.anyio
+async def test_a_device_that_can_t_be_reached_leaves_a_gap_in_the_tables_it_answered_before(
+    inventory: Inventory, counter_reads: dict[str, int]
+) -> None:
+    clock = Clock()
+    polls = Poller(inventory, platforms={"fake": RefusingAfterOnePlatform}, interval=30, clock=clock)
+    for _ in range(2):
+        await polls.poll()
+        clock.now += 30
+    found = await polls.store.snapshots(0, devices=["leaf1"])
+    assert [(kept.table, kept.at, kept.error) for kept in found] == [
+        ("lldp_neighbors", 1000, None),
+        ("lldp_neighbors", 1030, "leaf1: connection refused"),
+        ("routes", 1000, None),
+        ("routes", 1030, "leaf1: connection refused"),
+    ]
+
+
+@pytest.mark.anyio
+async def test_a_poller_without_history_reads_no_tables(
+    inventory: Inventory, counter_reads: dict[str, int], table_reads: list[tuple[str, str]]
+) -> None:
+    polls = Poller(inventory, platforms={"fake": FakePlatform}, interval=30, clock=Clock(), history=False)
+    await polls.poll()
+    assert (table_reads, await polls.store.snapshots(0), counter_reads) == ([], [], {"leaf1": 1, "leaf2": 1})

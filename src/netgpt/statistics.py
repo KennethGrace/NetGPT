@@ -17,6 +17,10 @@ line to a few hundred points.
 
 A Chart is a few ports' rates over time, which the web page draws in the
 conversation and keeps asking for again as the poller takes new samples.
+
+Each poll reads the devices' tables too (netgpt.history), over the counters'
+connection, and the store keeps each table again whenever it reads differently, so
+NetGPT can say what changed and when.
 """
 
 from __future__ import annotations
@@ -30,12 +34,13 @@ import re
 import time
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from netgpt.history import HISTORY
 from netgpt.inventory import Inventory, InventoryError
-from netgpt.platforms import PLATFORMS, Platform, PlatformError, connect
+from netgpt.platforms import PLATFORMS, Platform, PlatformError, UnsupportedError, connect
 from netgpt.primitives import CableLoss, DeviceError, InterfaceTraffic, QueueDrops, RecentLoss
 from netgpt.store import (
     MemoryStore, QueueRate, Rate, Sample, Store, StoreError, combine, combine_queues, differences, measurable,
@@ -355,12 +360,22 @@ def describe_chart(chart: Chart) -> str:
     return "\n".join(lines)
 
 
+def routed_instances(interfaces: list[Any] | str | None) -> list[str]:
+    """The network instances whose routes are kept: each one a routed interface is in, or the default if none are known."""
+    if not isinstance(interfaces, list):
+        return ["default"]
+    found = {item.network_instance for item in interfaces if item.mode == "routed" and item.network_instance}
+    return sorted(found, key=lambda name: (name != "default", name)) or ["default"]
+
+
 class Poller:
     """
     Polls every device in the inventory for its interface counters (and its output
     queues', where the platform reads them), every interval seconds, and keeps the
-    samples in a store: the last hour in memory, unless it is given another. Run it
-    with running(), which polls in the background until the block ends.
+    samples in a store: the last hour in memory, unless it is given another. With
+    history, each poll reads the device's tables too, and the store keeps each one
+    whenever it changes. Run it with running(), which polls in the background until
+    the block ends.
     """
 
     def __init__(
@@ -370,10 +385,16 @@ class Poller:
         interval: float = DEFAULT_INTERVAL,
         store: Store | None = None,
         clock: Callable[[], float] = time.time,
+        history: bool = True,
     ) -> None:
         """clock is only for tests, which set the time each sample arrives."""
         self.interval = interval
         self.store = store or MemoryStore()
+        self.history = history
+        # The tables each device's platform can't read, which aren't asked for again, and those it has answered,
+        # which a poll that can't reach the device leaves a gap in.
+        self._unsupported: dict[str, set[str]] = {}
+        self._answered: dict[str, set[str]] = {}
         self._inventory = inventory
         self._platforms = platforms
         self._clock = clock
@@ -398,17 +419,35 @@ class Poller:
         self._task: asyncio.Task[None] | None = None
 
     async def poll(self) -> None:
-        """Sample every device once."""
+        """Sample every device once, and read its tables, with history."""
 
         async def one(name: str) -> None:
+            counted: tuple[list[Any], list[Any]] | PlatformError | InventoryError
+            tables: dict[str, list[Any] | str] = {}
+            longest = LONGEST_GAP * self.interval
             try:
                 async with connect(self._inventory, name, self._platforms) as platform:
-                    readings, queues = await platform.counters()
+                    try:
+                        counted = await platform.counters()
+                    except UnsupportedError as error:
+                        # A platform that can't count its ports can still have its tables read.
+                        counted = error
+                    at = self._clock()
+                    if self.history:
+                        tables = await self.read_tables(name, platform)
             except (InventoryError, PlatformError) as error:
                 logger.info("Polling %s failed: %s", name, error)
-                self._errors[name] = str(error)
+                counted, at = error, self._clock()
+                tables = {table: str(error) for table in HISTORY if table in self._answered.get(name, ())}
+            if tables:
+                try:
+                    await self.store.keep_tables(self._clock(), name, tables, longest=longest)
+                except StoreError as error:
+                    logger.warning("Keeping %s's tables failed: %s", name, error)
+            if not isinstance(counted, tuple):
+                self._errors[name] = str(counted)
                 return
-            at, longest = self._clock(), LONGEST_GAP * self.interval
+            readings, queues = counted
             try:
                 await self.store.add(at, readings, longest=longest)
                 if queues:
@@ -420,6 +459,31 @@ class Poller:
             self._errors.pop(name, None)
 
         await asyncio.gather(*(one(device.name) for device in self._inventory.devices))
+
+    async def read_tables(self, name: str, platform: Platform) -> dict[str, list[Any] | str]:
+        """
+        One device's tables, each the rows it read or the error it failed with: routes
+        for each network instance a routed interface is in. A table the platform can't
+        read is left out, and not asked for again.
+        """
+        found: dict[str, list[Any] | str] = {}
+        unsupported = self._unsupported.setdefault(name, set())
+        for table in HISTORY:
+            if table in unsupported:
+                continue
+            try:
+                if table == "routes":
+                    instances = routed_instances(found.get("interfaces"))
+                    found[table] = [route for instance in instances for route in await platform.routes(instance)]
+                else:
+                    found[table] = await getattr(platform, table)()
+            except UnsupportedError:
+                unsupported.add(table)
+            except PlatformError as error:
+                logger.info("Reading %s's %s failed: %s", name, table, error)
+                found[table] = str(error)
+        self._answered.setdefault(name, set()).update(table for table, read in found.items() if isinstance(read, list))
+        return found
 
     async def run(self) -> None:
         """Poll until cancelled: once now, again shortly after, then every interval."""
