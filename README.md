@@ -382,7 +382,7 @@ The script makes:
 
 The engine takes a token only if it comes from the issuer, is signed with a key the issuer publishes, hasn't expired, and has the engine's own URL in its audience (`--audience`, by default the address the engine listens on). It fetches the issuer's keys at startup, and again only when a token names a key it hasn't seen, so Keycloak isn't asked anything for each request. A refusal says what was wrong: the token expired, is for another service, or names another issuer. Keycloak names itself after the address it was reached at, so the compose file fixes that address (`KC_HOSTNAME`), and the engine's `--issuer` has to be the same URL. With `$NETGPT_ENGINE_TOKEN` set too, the engine also takes that token, for programs not moved to Keycloak yet. With `--issuer` and no token, it takes nothing else.
 
-A token also needs one of NetGPT's roles. One with neither is refused (403), saying which to give; a viewer's command is refused (403 from the API, a failed tool call over MCP) with the role it needs. The engine logs who ran each command, and who was refused one, to stderr, however quiet the rest of its logging is:
+A token also needs one of NetGPT's roles. One with neither is refused (403), saying which to give; a viewer's command is refused (403 from the API, a failed tool call over MCP) with the role it needs. A viewer's MCP client isn't offered the commands at all, and the server's instructions tell its model why, so it spends no reply on one; the page doesn't offer them to the model answering a viewer's question either. The engine logs who ran each command, and who was refused one, to stderr, however quiet the rest of its logging is:
 
 ```
 2026-12-10 18:30:14 xspace was refused show on hq-core

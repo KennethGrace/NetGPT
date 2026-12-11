@@ -23,7 +23,7 @@ from netgpt.auth import Issuer
 from netgpt.chat import Chat
 from netgpt.engine import Engine
 from netgpt.inventory import Inventory
-from netgpt.roles import COMMANDS_LOG, VIEWER
+from netgpt.roles import COMMANDS, COMMANDS_LOG, VIEWER
 from netgpt.server import build_server
 from netgpt.service import MCP_PATH, build_service
 from netgpt.signin import SignIn
@@ -123,6 +123,20 @@ async def test_a_viewer_s_tool_calls_read_and_its_commands_are_refused_with_the_
 
 
 @pytest.mark.anyio
+async def test_a_viewer_s_model_is_offered_no_commands_and_told_why(service: Starlette, fake: FakeIssuer) -> None:
+    async with tools(service, fake.mint(preferred_username="bea")) as viewer:
+        offered = {tool.name for tool in (await viewer.list_tools()).tools}
+        assert "list_devices" in offered and not offered & COMMANDS
+        assert viewer.instructions is not None and viewer.instructions.endswith(
+            "show, ping, and ping_sweep aren't offered: bea may read the network, but running commands on its devices "
+            "needs the netgpt-operator role. Answer from the typed tools, and say when a command would settle it.\n"
+        )
+    async with tools(service, fake.mint()) as operator:
+        assert COMMANDS <= {tool.name for tool in (await operator.list_tools()).tools}
+        assert operator.instructions is not None and "aren't offered" not in operator.instructions
+
+
+@pytest.mark.anyio
 async def test_the_engine_logs_who_ran_each_command_and_who_was_refused_one(
     service: Starlette, fake: FakeIssuer, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -179,12 +193,15 @@ async def test_a_page_with_its_own_engine_holds_its_people_to_their_roles(
             await signed_in(bea, fake, "bea")
             await signed_in(ada, fake, "ada")
             assert (await bea.post("/api/v1/show", json=SHOW)).status_code == 403
-            # The model's tool calls in the page's own process are held to the asker's roles too.
+            # The model working for a viewer isn't offered the commands, and if it calls one anyway, it is refused:
+            # the tool calls in the page's own process are held to the asker's roles too.
             await bea.post("/api/ask", json={"question": "What does leaf1 run?"})
+            assert not {tool["function"]["name"] for tool in ollama.requests[0]["tools"]} & COMMANDS
             assert commands_run == []
             failed = next(message for message in chat.messages if message.get("tool_name") == "show")
             assert "bea may read the network but not run commands" in failed["content"]
             await ada.post("/api/ask", json={"question": "And now?"})
+            assert COMMANDS <= {tool["function"]["name"] for tool in ollama.requests[2]["tools"]}
             assert commands_run == ["show version"]
             # Between questions, the page's engine answers for no one in particular.
             assert engine.answering is None

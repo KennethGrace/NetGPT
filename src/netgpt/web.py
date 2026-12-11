@@ -56,6 +56,7 @@ from netgpt.auth import Access, LoginError
 from netgpt.chat import CHART_TOOL, DISPLAY_TOOL, Chat, ChatError, ChatObserver
 from netgpt.engine import Engine
 from netgpt.remote import RemoteEngine
+from netgpt.roles import COMMANDS
 from netgpt.signin import PENDING_COOKIE, SIGN_IN_TIME, Session, SignIn, SignInError
 
 # What each of the page's files is served as, by its extension. Every file under static/ with one of them is served.
@@ -309,9 +310,11 @@ def build_app(chat: Chat, token: str | None, engine: Engine | RemoteEngine, sign
             acting: contextlib.AbstractContextManager[None] = engine.login.acting_for(asking)
         else:
             acting = engine.answering_for(asking.caller if asking is not None else None)
+        # Someone who may not run commands isn't offered them: the engine would refuse them anyway.
+        withheld = COMMANDS if asking is not None and not asking.caller.may_run else frozenset()
         try:
             with acting:
-                text = await chat.ask(question, StreamObserver(events))
+                text = await chat.ask(question, StreamObserver(events), withheld)
             events.put_nowait({"type": "answer", "text": text})
         except ChatError as error:
             events.put_nowait({"type": "error", "text": str(error)})

@@ -54,7 +54,7 @@ from netgpt.primitives import (
     PingResult,
     Route,
 )
-from netgpt.roles import CALLER_SCOPE
+from netgpt.roles import CALLER_SCOPE, COMMANDS, Caller
 from netgpt.statistics import (
     DEFAULT_INTERVAL, MAX_CHART_PORTS, RECENT_LOSS, Chart, ChartError, Metric, Poller, describe_chart, duration, poll_by_poll,
 )
@@ -253,6 +253,23 @@ def as_path_ends(value: object) -> object:
     return value
 
 
+def without_commands(method: str, answer: HandlerResult, caller: Caller) -> HandlerResult:
+    """
+    The answer for a caller who may not run commands: the tool list without them, and the instructions saying why,
+    so a model working for them spends no reply on a command it would be refused.
+    """
+    if method == "tools/list" and isinstance(answer, BaseModel) and hasattr(answer, "tools"):
+        return answer.model_copy(update={"tools": [tool for tool in answer.tools if tool.name not in COMMANDS]})
+    if method == "tools/list" and isinstance(answer, dict) and isinstance(answer.get("tools"), list):
+        return {**answer, "tools": [tool for tool in answer["tools"] if tool.get("name") not in COMMANDS]}
+    # The instructions come with the server's description: initialize's answer, or server/discover's.
+    if isinstance(answer, BaseModel) and hasattr(answer, "instructions"):
+        return answer.model_copy(update={"instructions": f"{answer.instructions or ''}{caller.withheld}\n"})
+    if isinstance(answer, dict) and "instructions" in answer:
+        return {**answer, "instructions": f"{answer['instructions'] or ''}{caller.withheld}\n"}
+    return answer
+
+
 def build_server(engine: Engine, display: bool = False, max_answer: int | None = None) -> MCPServer:
     """
     Build the MCP server on an engine. display adds the tool that draws the network;
@@ -299,7 +316,8 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
             if caller is None:
                 return await call_next(context)
             with roles.asking(caller):
-                return await call_next(context)
+                answer = await call_next(context)
+            return answer if caller.may_run else without_commands(context.method, answer, caller)
         finally:
             asked.reset(held)
 

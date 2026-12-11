@@ -26,6 +26,8 @@ from typing import Any
 
 VIEWER = "netgpt-viewer"
 OPERATOR = "netgpt-operator"
+# The tools that run commands, which a caller without the operator role isn't offered.
+COMMANDS = frozenset({"show", "ping", "ping_sweep"})
 # What the engine's own token, and the page's, may do: everything.
 EVERY_ROLE = frozenset({VIEWER, OPERATOR})
 # Where the engine says who ran each command, and who was refused one.
@@ -50,6 +52,14 @@ class Caller:
     @property
     def may_run(self) -> bool:
         return OPERATOR in self.roles
+
+    @property
+    def withheld(self) -> str:
+        """What a model working for them is told about the commands it isn't offered."""
+        return (
+            f"show, ping, and ping_sweep aren't offered: {self.name} may read the network, but running commands on "
+            f"its devices needs the {OPERATOR} role. Answer from the typed tools, and say when a command would settle it."
+        )
 
     @property
     def missing(self) -> str:

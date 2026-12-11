@@ -264,6 +264,8 @@ class Chat:
         self._max_rounds = max_rounds
         self._context: int | None = options.get("num_ctx")
         self._tools: list[dict[str, Any]] = []
+        # The tools the question being answered isn't offered: the commands, for someone who may not run them.
+        self._withheld: frozenset[str] = frozenset()
         self._instructions = ""
         self.messages: list[dict[str, Any]] = []
 
@@ -310,9 +312,18 @@ class Chat:
             return ChatError(CONTEXT_FULL.format(context=f"{self._context:,}" if self._context else "its"))
         return ChatError(f"Ollama: {error}")
 
-    async def ask(self, question: str, observer: ChatObserver | None = None) -> str:
-        """Answer one question, calling tools as the model asks for them."""
-        observer = observer or ChatObserver()
+    async def ask(self, question: str, observer: ChatObserver | None = None, withheld: frozenset[str] = frozenset()) -> str:
+        """
+        Answer one question, calling tools as the model asks for them, from all but the withheld: those whoever asked
+        may not use, so the model spends no reply on one it would be refused.
+        """
+        self._withheld = withheld
+        try:
+            return await self._ask(question, observer or ChatObserver())
+        finally:
+            self._withheld = frozenset()
+
+    async def _ask(self, question: str, observer: ChatObserver) -> str:
         checkpoint = len(self.messages)
         self.messages.append({"role": "user", "content": question})
         try:
@@ -381,7 +392,7 @@ class Chat:
         request = {
             "model": self.model,
             "messages": [for_ollama(message) for message in self.messages],
-            "tools": self._tools if tools else [],
+            "tools": [tool for tool in self._tools if tool["function"]["name"] not in self._withheld] if tools else [],
             "stream": True,
             "think": self.think,
             "options": self._options,
