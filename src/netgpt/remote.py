@@ -10,7 +10,9 @@ small model gets the same refusals it would get from an engine in its own
 process. It logs in to the engine with the engine's token, or as a client of the
 engine's issuer (netgpt.auth.ClientCredentials), and its login travels only between
 the chat and the engine: the page signs in with its own token, and the
-pass-through swaps one for the other.
+pass-through swaps one for the other. A person signed in to the page through the
+issuer (netgpt.signin) reaches the engine as themselves instead: the page's API
+with their own token, and the tools too while the model answers their question.
 """
 
 from __future__ import annotations
@@ -35,10 +37,11 @@ from starlette.responses import Response
 from starlette.routing import Route
 
 from netgpt.api import COOKIE, refusal, unadmitted
-from netgpt.auth import Access, BearerAuth, ClientCredentials, LoginError, Refused, StaticToken, TokenSource
+from netgpt.auth import Access, BearerAuth, ClientCredentials, LoginError, OnBehalf, Refused, StaticToken, TokenSource
 from netgpt.primitives import Collection, DeviceInfo
 from netgpt.server import ANSWER_HEADER
 from netgpt.service import DISPLAY_PATH, MCP_PATH, TOKEN_ENV
+from netgpt.signin import SignIn
 
 # A program's login file for the engine's issuer, as dev/keycloak.py writes it.
 CREDENTIALS_ENV = "NETGPT_ENGINE_CREDENTIALS"
@@ -105,7 +108,8 @@ class RemoteEngine:
         mcp_transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         self.url = url.rstrip("/")
-        self.login = login
+        # The chat's own login, lent to the person whose question is being answered.
+        self.login = OnBehalf(login)
         self._devices = devices
         self._api_transport = api_transport
         self._mcp_transport = mcp_transport
@@ -171,19 +175,26 @@ class RemoteEngine:
         async with http, LoggedInClient(streamable_http_client(endpoint, http_client=http), login=self.login) as client:
             yield client
 
-    def api(self, page_token: str) -> Starlette:
+    def api(self, page: str | Access, sign_in: SignIn | None = None) -> Starlette:
         """
-        The engine's API for a page: a request holding the page's token (its cookie, or as a bearer token) goes on
-        to the engine with the chat's login, and the engine's answer comes back. Mount it at /api/v1.
+        The engine's API for a page: a request page admits (the page's token, in its cookie or as a bearer token)
+        goes on to the engine with the chat's login, and one from a person signed in through sign_in with their own;
+        the engine's answer comes back. Mount it at /api/v1.
         """
-        page = Access(page_token, cookie=COOKIE)
-        auth = BearerAuth(self.login)
+        if isinstance(page, str):
+            page = Access(page, cookie=COOKIE)
+        own = BearerAuth(self.login.own)
 
         async def forward(request: Request) -> Response:
             try:
-                await page.admit(request)
+                signed_in = await sign_in.session(request.cookies.get(COOKIE, "")) if sign_in is not None else None
+                if signed_in is None:
+                    await page.admit(request)
+            except LoginError as error:
+                return refusal(str(error), 503)
             except Refused as refused:
                 return unadmitted(refused)
+            auth = BearerAuth(signed_in) if signed_in is not None else own
             route = request.path_params["route"]
             if any(part in (".", "..") for part in route.split("/")):
                 return refusal(f"There is no route {route!r}.", 404)

@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import functools
+import hashlib
 import itertools
 import json
 import re
@@ -16,6 +17,7 @@ import time
 from collections import Counter
 from pathlib import Path
 from typing import Any, NamedTuple
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import httpx
 import jwt
@@ -459,6 +461,12 @@ class FakeIssuer:
     Keycloak's), and a token endpoint where a program trades its client ID and secret
     for an access token. It signs with its newest key, and rotate makes a new one.
     fetches counts the requests for each path.
+
+    A person signs in as a browser would: authorize takes the address a client sent
+    them to and gives the one the issuer sends them back to, with a code, which the
+    client trades at the token endpoint (with its secret and PKCE verifier) for an
+    access token, a refresh token, and an ID token. sign_out ends every person's
+    sessions, so their refresh tokens are refused.
     """
 
     def __init__(self, url: str = "http://keycloak.test/realms/netgpt", audience: str = "http://127.0.0.1:8081") -> None:
@@ -468,7 +476,13 @@ class FakeIssuer:
         self.calls_itself = url
         self.lifetime = 300
         self.clients = {"netgpt-chat": "s3cret-for-tests"}
+        # How long a person's refresh token lasts, as Keycloak's refresh_expires_in.
+        self.session_lifetime = 1800
+        self.codes: dict[str, dict[str, str]] = {}
+        self.refresh_tokens: dict[str, dict[str, str]] = {}
         self.kids: list[str] = []
+        # An issuer that can't be reached: every request fails to connect.
+        self.down = False
         self.fetches: Counter[str] = Counter()
         self.serial = itertools.count(1)
         self.transport = httpx.MockTransport(self.handle)
@@ -505,6 +519,34 @@ class FakeIssuer:
             azp=client_id, client_id=client_id, preferred_username=f"service-account-{client_id}", sub=f"0f6c0d6e-{client_id}"
         )
 
+    def authorize(self, address: str, username: str = "ada") -> str:
+        """Sign username in at the address a client sent the browser to; the address the browser is sent back to."""
+        asked = dict(parse_qsl(urlsplit(address).query))
+        assert address.startswith(f"{self.url}/protocol/openid-connect/auth?")
+        assert asked["response_type"] == "code" and asked["client_id"] in self.clients and "openid" in asked["scope"].split()
+        assert asked["code_challenge_method"] == "S256"
+        code = f"code-{next(self.serial)}"
+        self.codes[code] = {**asked, "username": username}
+        return f"{asked['redirect_uri']}?{urlencode({'state': asked['state'], 'code': code, 'iss': self.url})}"
+
+    def sign_out(self) -> None:
+        """End every person's session here, as Keycloak's sign-out does."""
+        self.refresh_tokens.clear()
+
+    def person_tokens(self, client_id: str, username: str, nonce: str | None) -> dict[str, Any]:
+        """What the token endpoint answers a person's sign-in, or its renewal, with."""
+        refresh = f"refresh-{next(self.serial)}"
+        self.refresh_tokens[refresh] = {"client_id": client_id, "username": username}
+        id_claims = {"typ": "ID", "aud": client_id, "azp": client_id, "preferred_username": username, "nonce": nonce}
+        return {
+            "access_token": self.mint(azp=client_id, preferred_username=username),
+            "expires_in": self.lifetime,
+            "refresh_token": refresh,
+            "refresh_expires_in": self.session_lifetime,
+            "id_token": self.mint(**id_claims),
+            "token_type": "Bearer",
+        }
+
     def published(self) -> list[dict[str, Any]]:
         keys = []
         for number, kid in enumerate(self.kids, start=1):
@@ -515,6 +557,8 @@ class FakeIssuer:
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
+        if self.down:
+            raise httpx.ConnectError("All connection attempts failed", request=request)
         self.fetches[path] += 1
         base = httpx.URL(self.url).path
         if path == f"{base}/.well-known/openid-configuration":
@@ -523,7 +567,9 @@ class FakeIssuer:
                 json={
                     "issuer": self.calls_itself,
                     "jwks_uri": f"{self.url}/protocol/openid-connect/certs",
+                    "authorization_endpoint": f"{self.url}/protocol/openid-connect/auth",
                     "token_endpoint": f"{self.url}/protocol/openid-connect/token",
+                    "end_session_endpoint": f"{self.url}/protocol/openid-connect/logout",
                 },
             )
         if path == f"{base}/protocol/openid-connect/certs":
@@ -534,7 +580,22 @@ class FakeIssuer:
             if self.clients.get(client_id) != secret or not secret:
                 refused = {"error": "unauthorized_client", "error_description": "Invalid client or Invalid client credentials"}
                 return httpx.Response(401, json=refused)
-            if b"grant_type=client_credentials" not in request.content:
+            form = dict(parse_qsl(request.content.decode()))
+            if form.get("grant_type") == "authorization_code":
+                asked = self.codes.pop(form.get("code", ""), None)
+                if asked is None or asked["client_id"] != client_id or asked["redirect_uri"] != form.get("redirect_uri"):
+                    return httpx.Response(400, json={"error": "invalid_grant", "error_description": "Code not valid"})
+                verifier = form.get("code_verifier", "").encode()
+                challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier).digest()).rstrip(b"=").decode()
+                if challenge != asked["code_challenge"]:
+                    return httpx.Response(400, json={"error": "invalid_grant", "error_description": "PKCE verification failed"})
+                return httpx.Response(200, json=self.person_tokens(client_id, asked["username"], asked.get("nonce")))
+            if form.get("grant_type") == "refresh_token":
+                held = self.refresh_tokens.get(form.get("refresh_token", ""))
+                if held is None or held["client_id"] != client_id:
+                    return httpx.Response(400, json={"error": "invalid_grant", "error_description": "Session not active"})
+                return httpx.Response(200, json=self.person_tokens(client_id, held["username"], None))
+            if form.get("grant_type") != "client_credentials":
                 return httpx.Response(400, json={"error": "unsupported_grant_type"})
             return httpx.Response(
                 200, json={"access_token": self.program_token(client_id), "expires_in": self.lifetime, "token_type": "Bearer"}

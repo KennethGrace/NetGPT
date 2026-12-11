@@ -9,6 +9,8 @@ needs to take Keycloak's tokens. It can be run again: it makes what is missing a
 - A confidential client for each program that uses the engine (netgpt-chat --engine, xspace's proxy), which
   logs in with its client ID and secret. Each one's login is written to ~/.config/netgpt/keycloak-CLIENT.json
   (chmod 600): the issuer, the client ID, and the secret, which is never printed.
+- netgpt-chat's client signs people in to its page too (netgpt-chat --web --sign-in): the authorization code
+  flow with PKCE, back to the page at each address given with --page, which are added to those it has.
 - A public client for an MCP client that a person logs in through (Claude Code, as claude-code): the
   authorization code flow with PKCE, back to a callback on the person's own machine at a fixed port
   (Claude Code's --callback-port). Claude Code finds Keycloak from the engine's resource metadata.
@@ -39,6 +41,9 @@ import httpx
 CONFIG = Path("~/.config/netgpt").expanduser()
 SCOPE = "netgpt-engine"  # netgpt.auth.ENGINE_SCOPE: the scope the engine tells MCP clients to ask for
 CLIENTS = ["netgpt-chat", "xspace"]
+# The program whose client also signs people in to its web page, and where the page is by default.
+PAGE_CLIENT = "netgpt-chat"
+PAGE = "http://127.0.0.1:8080"
 MCP_CLIENT = "claude-code"
 CALLBACK_PORT = 8182
 SESSION_IDLE = 7 * 24 * 3600
@@ -189,6 +194,22 @@ def ensure_client(admin: Admin, client_id: str, scope_id: str, issuer: str) -> t
     return path, done
 
 
+def ensure_page(admin: Admin, client_id: str, pages: list[str]) -> str:
+    """
+    Let a program's client sign people in to its web page too: the authorization code flow with PKCE, back to the
+    page's sign-in at each of pages, added to the addresses it has; and after signing out, back to the page.
+    """
+    found = admin.call("GET", f"/clients?clientId={client_id}").json()[0]
+    had = set(found.get("redirectUris") or [])
+    redirects = had | {f"{page.rstrip('/')}/{path}" for page in pages for path in ("signed-in", "")}
+    attributes = {**found.get("attributes", {}), "pkce.code.challenge.method": "S256", "post.logout.redirect.uris": "+"}
+    if found.get("standardFlowEnabled") and redirects == had and attributes == found.get("attributes", {}):
+        return "kept"
+    changes = {"standardFlowEnabled": True, "redirectUris": sorted(redirects), "attributes": attributes}
+    admin.call("PUT", f"/clients/{found['id']}", {**found, **changes})
+    return "updated"
+
+
 def ensure_mcp_client(admin: Admin, client_id: str, port: int, scope_id: str) -> str:
     """A public client an MCP client logs a person in through, with PKCE, back to a callback at port on their machine."""
     redirects = [f"http://localhost:{port}/callback", f"http://127.0.0.1:{port}/callback"]
@@ -251,6 +272,12 @@ def main() -> None:
         "--client", action="append", help=f"A program's client to make; repeat for several (default: {', '.join(CLIENTS)})."
     )
     parser.add_argument(
+        "--page",
+        action="append",
+        help=f"Where netgpt-chat --web serves its page, as people's browsers reach it, for {PAGE_CLIENT}'s client to "
+        f"sign them in to; repeat for several. Added to those the client has (default: {PAGE}).",
+    )
+    parser.add_argument(
         "--mcp-client", default=MCP_CLIENT, help="The public client an MCP client logs in through (default: %(default)s)."
     )
     parser.add_argument(
@@ -287,6 +314,10 @@ def main() -> None:
         for client_id in args.client or CLIENTS:
             path, done = ensure_client(admin, client_id, scope_id, issuer)
             print(f"Client {client_id}: {done}. Its login is in {path}.")
+            if client_id == PAGE_CLIENT:
+                pages = args.page or [PAGE]
+                done = ensure_page(admin, client_id, pages)
+                print(f"Client {client_id}'s page sign-in: {done}, with PKCE, at {', '.join(pages)}.")
         done = ensure_mcp_client(admin, args.mcp_client, args.callback_port, scope_id)
         print(f"Client {args.mcp_client}: {done}, public, with PKCE, back to port {args.callback_port}.")
         done = ensure_person(admin, args.user, args.password_file.expanduser(), args.reset_password)

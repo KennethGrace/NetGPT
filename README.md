@@ -183,11 +183,11 @@ export NETGPT_WEB_TOKEN=$(python -c 'import secrets; print(secrets.token_urlsafe
 netgpt-chat --inventory lab/inventory.yml --web 10.0.0.5:8080
 ```
 
-Anyone who can load the page can query the network, so every request needs a token: `$NETGPT_WEB_TOKEN` if set, otherwise a random one. With `--engine`, the page reads the engine's API through the chat, which swaps the page's token for the engine's, so the engine's token never reaches the browser. At startup, netgpt-chat prints a link that carries the token. Opening it swaps the token for an HttpOnly cookie. The page is plain HTTP, so bind it to an address only trusted machines can reach, such as a VPN address or 127.0.0.1 behind an SSH tunnel. There is one conversation, and it answers one question at a time.
+Anyone who can load the page can query the network, so every request needs a sign-in. With `--sign-in FILE`, people sign in through Keycloak as themselves ([Logging in with Keycloak](#logging-in-with-keycloak)). Otherwise the page has a token: `$NETGPT_WEB_TOKEN` if set, otherwise a random one. At startup, netgpt-chat prints a link that carries the token, and opening it swaps the token for an HttpOnly cookie. With `--engine`, the page reads the engine's API through the chat, which swaps the page's token for the engine's, so the engine's token never reaches the browser. The page is plain HTTP, so bind it to an address only trusted machines can reach, such as a VPN address or 127.0.0.1 behind an SSH tunnel. There is one conversation, and it answers one question at a time.
 
 The **(i)** beside the model's name says which NetGPT this is and what it runs: the version, the model and its context, and the devices by platform. Its **Report an issue** link opens a GitHub issue with those already filled in. The model knows too: ask it what this is, and it says which NetGPT and which model you are talking to.
 
-To work on the page without a model, `python lab/preview_page.py` serves it against a real inventory (the WAN lab's, by default) with a scripted model, whose canned answers call the real tools and stream at a reading pace. `--engine URL` stands it on a `netgpt-engine` instead, as `netgpt-chat --engine` does.
+To work on the page without a model, `python lab/preview_page.py` serves it against a real inventory (the WAN lab's, by default) with a scripted model, whose canned answers call the real tools and stream at a reading pace. `--engine URL` stands it on a `netgpt-engine` instead, as `netgpt-chat --engine` does, and `--sign-in FILE` signs people in through Keycloak.
 
 #### The map and the conversation, tied together
 
@@ -367,19 +367,23 @@ Instead of one shared token, `netgpt-engine` can take access tokens from an Open
 podman compose -f dev/compose.yml up -d keycloak
 python dev/keycloak.py        # the realm, a client for each program, and you; run again, it changes nothing
 netgpt-engine --inventory lab/wan/inventory.yml --issuer http://127.0.0.1:8180/realms/netgpt
-netgpt-chat --engine http://127.0.0.1:8081 --engine-credentials ~/.config/netgpt/keycloak-netgpt-chat.json --web 127.0.0.1:8080
+netgpt-chat --engine http://127.0.0.1:8081 --engine-credentials ~/.config/netgpt/keycloak-netgpt-chat.json \
+    --sign-in ~/.config/netgpt/keycloak-netgpt-chat.json --web 127.0.0.1:8080
 ```
 
 The script makes:
 
 - A client for each program (`netgpt-chat`, `xspace`). It writes each one's login (the issuer, the client ID, and its secret) to `~/.config/netgpt/keycloak-CLIENT.json` (chmod 600), and prints none of it. The chat trades the login for an access token, and gets a new one shortly before it expires (Keycloak's last 5 minutes).
 - You, by username alone (the realm asks for no name or email), with a password it makes up in `~/.config/netgpt/keycloak-user.password`.
+- The page's sign-in, through `netgpt-chat`'s client: the authorization code flow with PKCE, back to the page at each address given with `--page` (by default http://127.0.0.1:8080), which are added to those the client has.
 - A public client for MCP clients a person logs in through (`claude-code`): the authorization code flow with PKCE, back to a callback on the person's machine at port 8182 (`--callback-port`). A login lasts 7 days without use and 30 at most, so an MCP client's refresh token outlives a break (Keycloak's defaults are 30 minutes and 10 hours).
 - A client scope that writes the engine's URL (`--engine`, by default http://127.0.0.1:8081) into every token's audience. Keycloak can't yet bind a token to the server a client names without an experimental feature, so the scope does it.
 
 The engine takes a token only if it comes from the issuer, is signed with a key the issuer publishes, hasn't expired, and has the engine's own URL in its audience (`--audience`, by default the address the engine listens on). It fetches the issuer's keys at startup, and again only when a token names a key it hasn't seen, so Keycloak isn't asked anything for each request. A refusal says what was wrong: the token expired, is for another service, or names another issuer. Keycloak names itself after the address it was reached at, so the compose file fixes that address (`KC_HOSTNAME`), and the engine's `--issuer` has to be the same URL. With `$NETGPT_ENGINE_TOKEN` set too, the engine also takes that token, for programs not moved to Keycloak yet. With `--issuer` and no token, it takes nothing else.
 
-The page still signs in with its own token: that comes next.
+With `--sign-in`, the page sends anyone not signed in to Keycloak, and Keycloak sends them back with a one-time code. The page's server trades the code for the person's tokens, keeps them in memory, and gives the browser a session cookie: the browser never holds a token. When the access token expires, the server renews it before it answers, so someone signed out at Keycloak is signed out of the page within one access token's life. A restart of the page signs everyone out of it, but signing in again needs no password while Keycloak's own session lasts. The **(i)** card says who is signed in, and its **Sign out** link signs out of Keycloak too. With `--engine`, a person reaches the engine as themselves: the page's API, and the tools the model calls answering their question, carry their own access token. The chat's own login is for what no person asked for. Everyone signed in shares the page's one conversation.
+
+Keycloak sends the browser to the address it is fixed at (`KC_HOSTNAME`), so a browser on another machine needs to reach Keycloak there as well as the page: through the same tunnel, say, or with Keycloak fixed at an address that machine reaches.
 
 ## Legacy web app (v0.3)
 

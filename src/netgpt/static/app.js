@@ -779,8 +779,10 @@ function describeAbout(data) {
 function fillAbout(data) {
   const facts = describeAbout(data);
   document.getElementById("about-version").textContent = data.about.version;
-  // The version is in the card's title; the report repeats it.
+  // The version is in the card's title; the report repeats it. Who is signed in is shown, but not reported.
   const shown = facts.filter(([label]) => label !== "Version");
+  if (data.person) shown.push(["Signed in as", data.person]);
+  document.getElementById("about-sign-out").hidden = !data.person;
   document.getElementById("about-facts").replaceChildren(...shown.flatMap(([label, value]) => [node("dt", "eyebrow", label), node("dd", "", value)]));
   document.getElementById("about-source").href = data.about.repository;
   const report = ["", "", "---", ...facts.map(([label, value]) => `${label}: ${value}`), `Browser: ${navigator.userAgent}`];

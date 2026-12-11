@@ -281,7 +281,7 @@ button:focus-visible, textarea:focus-visible, .mention:focus-visible { outline: 
   background: var(--paper);
 }
 #about .links a:hover { border-color: var(--ink-2); }
-#about .links a::after { content: " ↗"; color: var(--muted); }
+#about .links a[target="_blank"]::after { content: " ↗"; color: var(--muted); }
 #about a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 #about .credits { margin: 0; font-size: 11.5px; color: var(--muted); }
 #about .whole { white-space: nowrap; }

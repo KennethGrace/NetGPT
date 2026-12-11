@@ -539,7 +539,20 @@ async def run(args: argparse.Namespace) -> int:
             # Imported here because the web page builds on this module.
             from netgpt.web import serve
 
+            from netgpt.signin import SignIn
+
             host, port = args.web
+            if args.sign_in is not None:
+                try:
+                    sign_in = SignIn.load(args.sign_in)
+                    # Find out now if the issuer can't sign people in, rather than at the first visit.
+                    await sign_in.check()
+                except LoginError as error:
+                    progress(str(error), RED)
+                    return 1
+                progress(f"NetGPT chat with {chat.model} at http://{host}:{port}/, signing in at {sign_in.issuer.url}", GRAY)
+                await serve(chat, host, port, None, engine, sign_in)
+                return 0
             token = os.environ.get("NETGPT_WEB_TOKEN") or secrets.token_urlsafe(24)
             progress(f"NetGPT chat with {chat.model} at http://{host}:{port}/?token={token}", GRAY)
             await serve(chat, host, port, token, engine)
@@ -627,7 +640,15 @@ def main() -> None:
         type=listen_address,
         metavar="[HOST:]PORT",
         help="Serve the chat as a web page instead of the terminal. HOST defaults to 127.0.0.1. "
-        "Sign-in uses $NETGPT_WEB_TOKEN, or a random token printed at startup.",
+        "Sign-in uses $NETGPT_WEB_TOKEN, or a random token printed at startup, unless --sign-in names an issuer.",
+    )
+    parser.add_argument(
+        "--sign-in",
+        type=Path,
+        metavar="FILE",
+        help="Sign people in to the page through an OpenID Connect issuer (Keycloak), as the client in FILE: JSON "
+        "(chmod 600) with issuer, client_id, and client_secret, as dev/keycloak.py writes it. With --engine, each "
+        "person then reaches the engine as themselves.",
     )
     parser.add_argument("--log-level", default="ERROR", help="Logging level, written to stderr.")
     args = parser.parse_args()
@@ -646,6 +667,8 @@ def main() -> None:
         parser.error("--poll-interval can't be negative; 0 turns polling off.")
     if args.web and args.questions:
         parser.error("--web serves a page for asking questions; leave the questions off the command line.")
+    if args.sign_in is not None and not args.web:
+        parser.error("--sign-in signs people in to the web page: give --web too.")
 
     logging.basicConfig(level=args.log_level, stream=sys.stderr)
     sys.exit(asyncio.run(run(args)))

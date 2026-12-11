@@ -9,7 +9,9 @@ on the real devices (the WAN lab's, by default) and real polled traffic.
 
 With --engine, the preview uses a netgpt-engine's tools and API, as netgpt-chat
 --engine does, logged in as a client of the engine's issuer (--engine-credentials)
-or with the engine's token from $NETGPT_ENGINE_TOKEN.
+or with the engine's token from $NETGPT_ENGINE_TOKEN. With --sign-in, people sign
+in to the preview through Keycloak, as netgpt-chat --sign-in does, in place of the
+token.
 
 The answers are written for the WAN lab (lab/wan/) as it is deployed. Questions past
 the end of the script get a note that the script has run out.
@@ -35,6 +37,7 @@ from netgpt.engine import Engine
 from netgpt.inventory import Inventory
 from netgpt.auth import LoginError
 from netgpt.remote import CREDENTIALS_ENV, CREDENTIALS_HELP, RemoteEngine, engine_login
+from netgpt.signin import SignIn
 from netgpt.server import build_server
 from netgpt.service import listen_address
 from netgpt.statistics import Poller
@@ -166,6 +169,12 @@ async def run(args: argparse.Namespace) -> None:
         chat = Chat(client, http, "scripted preview", {"num_ctx": CONTEXT}, think=True)
         await chat.start()
         host, port = args.listen
+        if args.sign_in is not None:
+            sign_in = SignIn.load(args.sign_in)
+            await sign_in.check()
+            print(f"Preview at http://{host}:{port}/, signing in at {sign_in.issuer.url}", flush=True)
+            await serve(chat, host, port, None, engine, sign_in)
+            return
         print(f"Preview at http://{host}:{port}/?token={args.token}", flush=True)
         await serve(chat, host, port, args.token, engine)
 
@@ -180,6 +189,9 @@ def main() -> None:
     parser.add_argument("--engine", metavar="URL", help="Use the netgpt-engine at URL.")
     parser.add_argument(
         "--engine-credentials", type=Path, metavar="FILE", default=os.environ.get(CREDENTIALS_ENV), help=CREDENTIALS_HELP
+    )
+    parser.add_argument(
+        "--sign-in", type=Path, metavar="FILE", help="Sign people in through Keycloak, as the client in FILE, not the token."
     )
     args = parser.parse_args()
     if args.engine:
