@@ -21,10 +21,12 @@ import os
 import re
 import sys
 from collections import Counter
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Annotated, Any
 
+from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult, TextContent, ToolAnnotations
@@ -112,6 +114,8 @@ ANTICIPATED = (
 # The most tokens netgpt-mcp sends in one answer unless told otherwise, under what MCP clients take (Claude Code's
 # limit is 25,000).
 DEFAULT_MAX_ANSWER = 20_000
+# Over HTTP, a client that knows how much its model can take asks for its own limit in this header (asked_limit).
+ANSWER_HEADER = "NetGPT-Max-Answer"
 
 # Apart from digits, compact JSON is about 3 characters a token.
 CHARACTERS_PER_TOKEN = 3
@@ -204,6 +208,19 @@ def tally(values: Iterable[object], most: int = 8) -> str:
     return shown + (f", and {others:,} others" if others > 0 else "")
 
 
+def asked_limit(headers: Mapping[str, str] | None, default: int | None) -> int | None:
+    """
+    The most tokens one answer may have, as a request's ANSWER_HEADER asks: a whole number, or 0 for no limit. Without
+    the header (or headers: stdio has none), the default. Raises ValueError for anything else in it.
+    """
+    asked = None if headers is None else headers.get(ANSWER_HEADER)
+    if asked is None:
+        return default
+    if not (asked := asked.strip()).isascii() or not asked.isdigit():
+        raise ValueError(f"{ANSWER_HEADER} is the most tokens one answer may have: a whole number, or 0 for no limit.")
+    return int(asked) or None
+
+
 def fitted(answer: Any, limit: int | None, summary: Callable[[], str]) -> Any:
     """
     The answer, if it fits in limit tokens as the model reads it (compact JSON). If
@@ -242,7 +259,8 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
     server keeps it polling while a client is connected, and offers interface_traffic
     to read the counters. max_answer is the most tokens one answer may have (as
     tokens_in counts them): a table or graph bigger than that is refused with what it
-    holds and how to narrow it, and show's output is cut off there.
+    holds and how to narrow it, and show's output is cut off there. Over HTTP, a
+    client may ask for its own limit in ANSWER_HEADER, which holds for its request.
     """
 
 
@@ -262,7 +280,24 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
         async with engine.running():
             yield {}
 
-    server = MCPServer(name="netgpt", version=__version__, instructions=instructions, lifespan=polling)
+    # The limit the request being answered asked for, if its client asked.
+    asked: ContextVar[int | None] = ContextVar("asked")
+
+    def limit() -> int | None:
+        """The most tokens one answer to this request may have."""
+        return asked.get(max_answer)
+
+    async def asking(context: ServerRequestContext[Any, Any], call_next: CallNext) -> HandlerResult:
+        """Hold the limit a request asks for while it is answered: the middleware wraps the handler's call."""
+        held = asked.set(asked_limit(getattr(context.request, "headers", None), max_answer))
+        try:
+            return await call_next(context)
+        finally:
+            asked.reset(held)
+
+    server = MCPServer(
+        name="netgpt", version=__version__, instructions=instructions, lifespan=polling, middleware=[asking]
+    )
 
     @server.tool(annotations=READ_ONLY)
     def list_devices() -> list[DeviceInfo]:
@@ -279,8 +314,10 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
         files, or chain several commands together are refused, with the reason.
         """
         with answered():
-            limit = MAX_SHOW_CHARACTERS if max_answer is None else min(MAX_SHOW_CHARACTERS, max_answer * CHARACTERS_PER_TOKEN)
-            return await engine.show(device, command, limit)
+            most = limit()
+            return await engine.show(
+                device, command, MAX_SHOW_CHARACTERS if most is None else min(MAX_SHOW_CHARACTERS, most * CHARACTERS_PER_TOKEN)
+            )
 
     @server.tool(annotations=READ_ONLY)
     async def lldp_neighbors(devices: DeviceNames = None, interface: Ports = None) -> Collection[LldpNeighbor]:
@@ -290,7 +327,7 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
         """
         with answered():
             found = await engine.lldp_neighbors(devices, interface)
-            return fitted(found, max_answer, lambda: (
+            return fitted(found, limit(), lambda: (
                 f"It holds {len(found.items):,} LLDP neighbors: {by_device(found.items)}. "
                 "Ask again for less, with interface or fewer devices."
             ))
@@ -315,7 +352,7 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
         """
         with answered():
             found = await engine.interfaces(devices, interface, address)
-            return fitted(found, max_answer, lambda: (
+            return fitted(found, limit(), lambda: (
                 f"It holds {len(found.items):,} interfaces: {by_device(found.items)}; by network instance, "
                 f"{tally(item.network_instance for item in found.items)}. Ask again for less, with interface (a name or "
                 "an abbreviation), address (an address or a network: the interfaces on it), or fewer devices."
@@ -349,7 +386,7 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
 
         with answered():
             found = await engine.mac_table(devices, mac, vlan, interface)
-            return fitted(found, max_answer, summary)
+            return fitted(found, limit(), summary)
 
     @server.tool(annotations=READ_ONLY)
     async def arp_table(
@@ -368,7 +405,7 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
         """
         with answered():
             found = await engine.arp_table(devices, address, mac, interface)
-            return fitted(found, max_answer, lambda: (
+            return fitted(found, limit(), lambda: (
                 f"It holds {len(found.items):,} ARP entries: {by_device(found.items)}; by interface, "
                 f"{tally(item.interface for item in found.items)}. Ask again for less, with address (an address or a "
                 "network), mac, interface, or fewer devices."
@@ -398,7 +435,7 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
         """
         with answered():
             found = await engine.routes(devices, network_instance, destination, protocol)
-            return fitted(found, max_answer, lambda: (
+            return fitted(found, limit(), lambda: (
                 f"It holds {len(found.items):,} routes in {network_instance}: {by_device(found.items)}; by protocol, "
                 f"{tally(item.protocol for item in found.items)}. Ask again for less, with destination (an address or a "
                 "network: the route each device forwards it by, and the routes inside it), protocol, or fewer devices."
@@ -413,7 +450,7 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
         trying to connect and failing. One call covers every device; name devices only to leave the others out.
         """
         found = await engine.bgp_sessions(devices)
-        return fitted(found, max_answer, lambda: (
+        return fitted(found, limit(), lambda: (
             f"It holds {len(found.items):,} BGP sessions: {by_device(found.items)}. Ask again for fewer devices."
         ))
 
@@ -426,7 +463,7 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
         One call covers every device; name devices only to leave the others out.
         """
         found = await engine.ospf_neighbors(devices)
-        return fitted(found, max_answer, lambda: (
+        return fitted(found, limit(), lambda: (
             f"It holds {len(found.items):,} OSPF neighbors: {by_device(found.items)}. Ask again for fewer devices."
         ))
 
@@ -446,7 +483,7 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
         """
         with answered():
             found = await engine.ospf_interfaces(devices, interface)
-            return fitted(found, max_answer, lambda: (
+            return fitted(found, limit(), lambda: (
                 f"It holds {len(found.items):,} OSPF interfaces, {sum(item.passive for item in found.items):,} of them "
                 f"passive, and {len(found.mismatches):,} mismatches: {by_device(found.items)}. Ask again for less, with "
                 "interface or fewer devices."
@@ -476,7 +513,7 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
         ) -> Collection[InterfaceTraffic]:
             with answered():
                 found = await engine.traffic(devices, minutes, interface)
-                return fitted(found, max_answer, lambda: (
+                return fitted(found, limit(), lambda: (
                     f"It holds {len(found.items):,} ports: {by_device(found.items)}. Ask again for less, with interface "
                     "or fewer devices."
                 ))
@@ -531,7 +568,7 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
 
         with answered():
             graph = await engine.topology(plane, layer, network_instance, focus)
-            return fitted(graph, max_answer, summary)
+            return fitted(graph, limit(), summary)
 
     @server.tool(annotations=READ_ONLY)
     async def forwarding_path(source: str, destination: str, network_instance: str = "default") -> ForwardingPath:

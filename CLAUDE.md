@@ -30,6 +30,7 @@ netgpt-chat --inventory lab/inventory.yml --model gemma4:e4b --ollama http://127
 netgpt-chat ... --web 127.0.0.1:8080    # sign-in token from $NETGPT_WEB_TOKEN, or printed
 netgpt-chat ... --poll-interval 10      # interface counters every 10 s (default 30; 0 turns polling off)
 netgpt-chat ... --store postgresql://netgpt@127.0.0.1:5432/netgpt   # keep them in TimescaleDB, across restarts
+netgpt-chat --engine http://127.0.0.1:8081 --web 127.0.0.1:8080       # a netgpt-engine's tools, API, and polling; token from $NETGPT_ENGINE_TOKEN
 netgpt-engine --inventory lab/wan/inventory.yml --listen 127.0.0.1:8081   # the API and MCP over HTTP (/mcp), no model; token from $NETGPT_ENGINE_TOKEN
 netgpt-schema --out schema/netgpt.schema.json   # rewrite the contract after changing a record NetGPT sends
 python lab/record_fixtures.py           # re-record the lab's responses as test fixtures
@@ -58,10 +59,11 @@ python lab/game.py --lab wan --anywhere ...       # each fault at a random one o
 - `src/netgpt/server.py`: the MCP tools, the engine's face for models: what each tool is for, the shapes small models send, and the text the model reads. `display` exists only when `build_server(engine, display=True)`. `max_answer` refuses an answer bigger than a model can take, with what it holds and the filters that narrow it.
 - `src/netgpt/chat.py`, `web.py`: the Ollama tool loop, and the web page's server.
 - `src/netgpt/api.py`: the engine's face for programs: GET routes under `/api/v1/` answering with contract records, behind the page's token, with devices' answers shared (`engine.SharedReads`). The page mounts it.
-- `src/netgpt/service.py`: `netgpt-engine`, the engine on its own: the API at `/api/v1` and the MCP tools at `/mcp` (stateless streamable HTTP, the token as a bearer token only), with the engine held running (and polling) for as long as the service runs.
+- `src/netgpt/service.py`: `netgpt-engine`, the engine on its own: the API at `/api/v1` and the MCP tools at `/mcp`, and with `display` (and `chart`) at `/mcp/display` for clients that can draw (stateless streamable HTTP, the token as a bearer token only), with the engine held running (and polling) for as long as the service runs.
+- `src/netgpt/remote.py`: `netgpt-chat --engine`: a `RemoteEngine` stands where the chat's own engine would, giving the model the engine's tools over HTTP (with the chat's answer limit in `NetGPT-Max-Answer`) and passing the page's `/api/v1` through to the engine, swapping the page's token for the engine's.
 - `src/netgpt/contract.py`: the records NetGPT sends outside itself (views, charts, traffic, the primitives), and their JSON Schema. `schema/netgpt.schema.json` is the repository's copy, for other repositories to read.
 - `src/netgpt/static/`: the page. `registry.js` remembers every node the page has seen and gives each its tone; `map.js` is the map (the table) on vendored d3-force, with each link's traffic; `threads.js` marks names in the conversation and ties them to the map; `chart.js` draws charts in the conversation and the map's inspector; `app.js` is the conversation. `fonts/` holds the vendored fonts and their OFL licenses.
-- `lab/preview_page.py`: the page against a real inventory with a scripted model, for working on the page without one.
+- `lab/preview_page.py`: the page against a real inventory with a scripted model, for working on the page without one; `--engine` stands it on a `netgpt-engine`.
 - `lab/`: the containerlab lab (SR Linux spine, two leaves, a bridging switch, Linux hosts) and its inventory.
 - `lab/wan/`: the WAN lab: three sites (HQ, Ops, a branch) on 25G, 10G, and 1G links, routed by OSPF, with its own inventory.
 - `.github/workflows/tests.yml`: the whole suite on every push to main and every pull request, against a fresh TimescaleDB.
@@ -76,7 +78,7 @@ python lab/game.py --lab wan --anywhere ...       # each fault at a random one o
 - **Devices supply facts; the model supplies choices.** The model picks what to focus on, highlight, and note. Every name it uses is checked against the graph, and a refusal lists the names that exist.
 - **Evidence for everything.** Every node and link carries the lines of device output it came from.
 - **One device's failure is not the answer's.** Multi-device tools return a `Collection` with per-device errors. A query a platform hasn't implemented raises `UnsupportedError`. The topology treats MAC tables and interfaces as optional.
-- **Filters in the engine, limits in the face.** The tables' filters and `topology`'s focus are the engine's, so the API takes them too. How big an answer may be is the model's limit, so it is the MCP server's (`max_answer`), and the API sends whole tables.
+- **Filters in the engine, limits in the face.** The tables' filters and `topology`'s focus are the engine's, so the API takes them too. How big an answer may be is the model's limit, so it is the MCP server's (`max_answer`), and the API sends whole tables. Over HTTP, a client asks for its own model's limit (`ANSWER_HEADER`, `NetGPT-Max-Answer`), which the server's middleware holds for the request (`asked_limit`).
 
 ## How it works, briefly
 
@@ -293,7 +295,7 @@ The chat is tuned against small local models (gemma4 e4b on CPU, 26b on a GPU or
       - The password is in `~/.pgpass` for NetGPT and in `~/.config/netgpt/timescale.env` for the container, both `chmod 600`. `dev/.env` (gitignored) can put the data in a directory of its own instead of a named volume.
       - A store that can't keep a poll is reported for each device it polled, and polling goes on. `open` connects once without the pool first, since a pool that can't connect only says it timed out.
       - The pool checks each connection as it hands it out, so after the database restarts, a dropped connection is replaced instead of failing a poll. `open` makes the tables under an advisory lock: two stores opening at once raced on `CREATE TABLE IF NOT EXISTS` without it. Both are tested.
-      - **Two pollers on one store** (a page and `netgpt-mcp` or `netgpt-engine`, say): since 3c, each works out its intervals from its own previous reading, so rates are right, and so are averages over a window (both measure the same seconds). But errors, discards, and flaps are counted twice, and a chart read poll by poll has both pollers' points. Run one poller per store until samples carry which poller took them.
+      - **Two pollers on one store** (a page and `netgpt-mcp` or `netgpt-engine`, say): since 3c, each works out its intervals from its own previous reading, so rates are right, and so are averages over a window (both measure the same seconds). But errors, discards, and flaps are counted twice, and a chart read poll by poll has both pollers' points. Run one poller per store: `netgpt-chat --engine` polls nothing itself (Frontends 1b).
       - Checked live: a poller ran against the WAN lab and stopped, and a new one, before it had polled, read the old one's rates and drew a chart from them.
       - The container is started by hand. A restart policy needs `podman-restart.service`, which would restart every rootless container on the machine, not just this one.
     - 3c is done: rollups, and `interface_traffic` and `chart` reading long windows from them.
@@ -321,7 +323,12 @@ The chat is tuned against small local models (gemma4 e4b on CPU, 26b on a GPU or
       - Stateless streamable HTTP with JSON answers (`stateless_http`, `json_response`): no tool keeps anything between calls or sends progress, so a client carries on across the engine's restarts.
       - The token only as a bearer token (`BearerOnly`), and a 401 says `WWW-Authenticate: Bearer`. Listening on loopback, the SDK refuses a request naming another host (421), against DNS rebinding.
       - Checked live on the WAN lab, on a second engine: the SDK's own client (every tool listed, OSPF and the polled traffic read in about 0.1 s, the guard refusing a reboot, 401 without the token), and Claude Code through `--mcp-config`, with the header read from an environment variable.
-    - 1b: the chat as a client of the engine, instead of embedding one, which ends two pollers on one store.
+    - 1b is done: `netgpt-chat --engine URL` (and `lab/preview_page.py --engine`) uses a `netgpt-engine` instead of an engine of its own, so the chat reads no device and polls nothing, and two pollers on one store end.
+      - Clients that draw get the tools at `/mcp/display`, with `display` and `chart` (a second server on the same engine), rather than the chat keeping `display` as a tool of its own over the API: MCP Apps (Phase 3) needs an endpoint that draws anyway.
+      - The answer limit is per client: the chat sends a quarter of its context in `NetGPT-Max-Answer`, so a small model gets the same refusals, with what to narrow, as in-process. A malformed header is a 400 before the tools see it.
+      - `RemoteEngine.reach` lists the devices and pings `/mcp` before the first question, so a wrong address or token, or an engine older than `/mcp` (whose 404 surfaced as a bare `MCPError: Not Found` in an exception group), is one plain sentence. A GET on a stateless `/mcp` opens an event stream that never ends, so the probe is MCP's ping.
+      - The page's `/api/v1` passes through to the engine (GET and POST, `..` refused, `Age` passed back), with the page's token swapped for the engine's; the (i) card's platforms come from the engine's devices.
+      - Checked live on the WAN lab, on a second engine (the GPUs were busy, so with the preview's scripted model): the map drawn through the pass-through with every lane's traffic from the engine's poller, and a question whose `topology` and `display` calls went to the engine over HTTP, its view drawn on the map. The chat's refusals (no token, `--store` with `--engine`, a wrong token, the old engine on 8081) each said what to do.
   - Phase 2: one login for the page and the endpoint.
   - Phase 3: the map inside MCP clients (MCP Apps).
 - **Contract track** (NetGPT as a project across repositories: this one holds the engine, its faces, and the labs, and owns the schemas the others read):
@@ -350,7 +357,7 @@ The chat is tuned against small local models (gemma4 e4b on CPU, 26b on a GPU or
       - Done: `POST /show`, `/ping`, and `/ping_sweep` with JSON bodies (pydantic, extras forbidden; any other content type refused, so a form on another site can't send one), on the live engine every time. The guard, inventory, and limits refuse with 400, a device's failure is 502, and a platform that can't run the command yet is 501. Checked live on the WAN lab through `netgpt-engine`: `show version`, the guard refusing a reboot, branch pinging ops-srv1 (3/3, 2.1 ms), and a sweep from ops-dc.
     - **Phase 2 is done:** the engine is its own class with two faces (MCP for models, the HTTP API for everything else), the page reads the API like any other frontend, and `netgpt-engine` serves it with no model.
     - **Not in Phase 2:** the model's views (what `display` draws) for other frontends. The chat would have to publish them.
-  - After Phase 2: MCP over HTTP is on `netgpt-engine` as `/mcp` (Frontends 1a), and the chat becoming a client of the engine instead of embedding one (1b) is next.
+  - After Phase 2: MCP over HTTP is on `netgpt-engine` as `/mcp` and `/mcp/display` (Frontends 1a), and `netgpt-chat --engine` is a client of it (1b).
   - Phase 3: xspace draws the lab from that API, with types generated from the schema in place of its protobuf stubs. xspace is a proof of concept, likely to move into something else, so it is worked on straight on its `main`, without NetGPT's rigor.
     - 3a, the types: xspace's `npm run contract` (`frontend/app/scripts/contract.mjs`) generates `src/contract/netgpt.ts` with `json-schema-to-typescript`, from this repository's schema. Reading the first output found three things:
       - **Pydantic titles every property,** with its name title-cased, and the generator named a type after each: `Device1` to `Device10`, `export type Error = string` (shadowing TypeScript's `Error`), and the `Interface` record renamed `Interface2`, since a field titled "Interface" took the name first. The schema has no property titles now (`contract._AsSent.field_title_should_be_set`); records keep theirs.

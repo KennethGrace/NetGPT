@@ -7,6 +7,9 @@ on the real devices (the WAN lab's, by default) and real polled traffic.
     python lab/preview_page.py --listen 127.0.0.1:8090
     # then open http://127.0.0.1:8090/?token=preview
 
+With --engine, the preview uses a netgpt-engine's tools and API, as netgpt-chat
+--engine does, with the engine's token from $NETGPT_ENGINE_TOKEN.
+
 The answers are written for the WAN lab (lab/wan/) as it is deployed. Questions past
 the end of the script get a note that the script has run out.
 """
@@ -21,14 +24,17 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
+import contextlib
+
 import httpx
 from mcp import Client
 
 from netgpt.chat import Chat, answer_limit
 from netgpt.engine import Engine
 from netgpt.inventory import Inventory
+from netgpt.remote import RemoteEngine
 from netgpt.server import build_server
-from netgpt.service import listen_address
+from netgpt.service import TOKEN_ENV, listen_address
 from netgpt.statistics import Poller
 from netgpt.web import serve
 
@@ -140,12 +146,19 @@ class ScriptedModel:
 
 
 async def run(args: argparse.Namespace) -> None:
-    inventory = Inventory.load(args.inventory)
-    statistics = Poller(inventory, interval=args.poll_interval) if args.poll_interval > 0 else None
-    engine = Engine(inventory, statistics=statistics)
+    engine: Engine | RemoteEngine
+    tools: contextlib.AbstractAsyncContextManager[Client]
+    if args.engine:
+        engine = await RemoteEngine.reach(args.engine, os.environ[TOKEN_ENV])
+        tools = engine.tools(display=True, max_answer=answer_limit(CONTEXT), timeout=900)
+    else:
+        inventory = Inventory.load(args.inventory)
+        statistics = Poller(inventory, interval=args.poll_interval) if args.poll_interval > 0 else None
+        engine = Engine(inventory, statistics=statistics)
+        tools = Client(build_server(engine, display=True, max_answer=answer_limit(CONTEXT)))
     model = ScriptedModel(args.pace)
     async with (
-        Client(build_server(engine, display=True, max_answer=answer_limit(CONTEXT))) as client,
+        tools as client,
         httpx.AsyncClient(base_url="http://scripted.preview", transport=httpx.MockTransport(model.handle)) as http,
     ):
         chat = Chat(client, http, "scripted preview", {"num_ctx": CONTEXT}, think=True)
@@ -162,6 +175,7 @@ def main() -> None:
     parser.add_argument("--token", default=os.environ.get("NETGPT_PREVIEW_TOKEN", "preview"), help="The sign-in token.")
     parser.add_argument("--pace", type=float, default=0.04, help="Seconds between the script's streamed chunks.")
     parser.add_argument("--poll-interval", type=float, default=30, help="Seconds between polls of the counters; 0 for none.")
+    parser.add_argument("--engine", metavar="URL", help=f"Use the netgpt-engine at URL, with the token in ${TOKEN_ENV}.")
     args = parser.parse_args()
     asyncio.run(run(args))
 

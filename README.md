@@ -133,7 +133,9 @@ python -m netgpt --inventory lab/inventory.yml
   "headers": {"Authorization": "Bearer ${NETGPT_ENGINE_TOKEN}"}}}}
 ```
 
-Each request stands on its own (stateless streamable HTTP, answered with JSON), so a client carries on across the engine's restarts. Listening on loopback, `/mcp` refuses a request that names any other host, so a web page can't reach it by rebinding its own name to 127.0.0.1. `--max-answer` sets the tools' answer limit, as it does for `netgpt-mcp`.
+Each request stands on its own (stateless streamable HTTP, answered with JSON), so a client carries on across the engine's restarts. Listening on loopback, `/mcp` refuses a request that names any other host, so a web page can't reach it by rebinding its own name to 127.0.0.1.
+
+`--max-answer` sets the tools' answer limit, as it does for `netgpt-mcp`. A client that knows how much its model can take asks for its own in a `NetGPT-Max-Answer` header, in tokens (0 for no limit). A client that can show what the model draws, such as netgpt-chat's page, uses `/mcp/display` instead, which also offers `display`, and `chart` while the engine polls.
 
 ### Chat with a local model
 
@@ -149,6 +151,12 @@ The chat counts the conversation against its context (`--context`, in tokens). O
 The default model, `gemma4:e4b`, runs on CPU alone: about 14 tokens/s on 16 threads of a Xeon Gold 6242, using 10 GB of RAM at its full 128K context. `--model` picks any other model with tool support.
 
 The chat lets the model think before each reply when the model supports it. That is slow on CPU, but small models need it for anything multi-step. On the lab, gemma4:e4b answered "find the host behind leaf2 and check that leaf1 can reach it" and "trace the path from host1 to host2" correctly 4 times out of 4 with thinking, taking about 3 minutes per question, and 0 times out of 4 without, at about 25 seconds per question. `--no-think` is fine for single lookups such as "what is cabled to spine1?".
+
+With `--engine URL`, the chat uses a `netgpt-engine` instead of building the server itself: the engine's inventory, its tools over HTTP, and its polling, with the engine's token from `$NETGPT_ENGINE_TOKEN`. The chat reads no device and polls nothing, so however many chats and pages use one engine, its store has one poller. The chat still asks for the answer limit its own context allows.
+
+```bash
+NETGPT_ENGINE_TOKEN=... netgpt-chat --engine http://127.0.0.1:8081 --web 127.0.0.1:8080
+```
 
 To keep Ollama off the GPUs entirely, for example while they're busy training, run a separate CPU-only instance. Hide the GPUs from both CUDA and Vulkan, since Ollama finds them through either:
 
@@ -167,11 +175,11 @@ export NETGPT_WEB_TOKEN=$(python -c 'import secrets; print(secrets.token_urlsafe
 netgpt-chat --inventory lab/inventory.yml --web 10.0.0.5:8080
 ```
 
-Anyone who can load the page can query the network, so every request needs a token: `$NETGPT_WEB_TOKEN` if set, otherwise a random one. At startup, netgpt-chat prints a link that carries the token. Opening it swaps the token for an HttpOnly cookie. The page is plain HTTP, so bind it to an address only trusted machines can reach, such as a VPN address or 127.0.0.1 behind an SSH tunnel. There is one conversation, and it answers one question at a time.
+Anyone who can load the page can query the network, so every request needs a token: `$NETGPT_WEB_TOKEN` if set, otherwise a random one. With `--engine`, the page reads the engine's API through the chat, which swaps the page's token for the engine's, so the engine's token never reaches the browser. At startup, netgpt-chat prints a link that carries the token. Opening it swaps the token for an HttpOnly cookie. The page is plain HTTP, so bind it to an address only trusted machines can reach, such as a VPN address or 127.0.0.1 behind an SSH tunnel. There is one conversation, and it answers one question at a time.
 
 The **(i)** beside the model's name says which NetGPT this is and what it runs: the version, the model and its context, and the devices by platform. Its **Report an issue** link opens a GitHub issue with those already filled in. The model knows too: ask it what this is, and it says which NetGPT and which model you are talking to.
 
-To work on the page without a model, `python lab/preview_page.py` serves it against a real inventory (the WAN lab's, by default) with a scripted model, whose canned answers call the real tools and stream at a reading pace.
+To work on the page without a model, `python lab/preview_page.py` serves it against a real inventory (the WAN lab's, by default) with a scripted model, whose canned answers call the real tools and stream at a reading pace. `--engine URL` stands it on a `netgpt-engine` instead, as `netgpt-chat --engine` does.
 
 #### The map and the conversation, tied together
 
@@ -308,7 +316,7 @@ export NETGPT_ENGINE_TOKEN=$(python -c 'import secrets; print(secrets.token_urls
 netgpt-engine --inventory lab/wan/inventory.yml --listen 127.0.0.1:8081   # --store postgresql://... to keep the counters
 ```
 
-`netgpt-chat --web` serves the same API beside its page, with the page's token. Every route answers with a record from [the schema](#the-schema) (reads answer GET, and commands POST), and needs the token, sent as `Authorization: Bearer <token>` (`$NETGPT_ENGINE_TOKEN` for `netgpt-engine`, or a random one it prints at startup). The signed-in page's cookie works too. Both poll, so give each its own `--store`: two pollers on one store count errors twice.
+`netgpt-chat --web` serves the same API beside its page, with the page's token: its own engine's, or with `--engine`, the engine's passed through. Every route answers with a record from [the schema](#the-schema) (reads answer GET, and commands POST), and needs the token, sent as `Authorization: Bearer <token>` (`$NETGPT_ENGINE_TOKEN` for `netgpt-engine`, or a random one it prints at startup). The signed-in page's cookie works too. A chat with an engine of its own polls as well as `netgpt-engine` does, so give each its own `--store` (two pollers on one store count errors twice), or point the chat at the engine with `--engine`.
 
 | Route | Answers with |
 |---|---|

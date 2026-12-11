@@ -22,8 +22,8 @@ from starlette.testclient import TestClient
 from netgpt.api import COOKIE
 from netgpt.engine import Engine
 from netgpt.inventory import Inventory
-from netgpt.server import INSTRUCTIONS
-from netgpt.service import build_service, listen_address
+from netgpt.server import ANSWER_HEADER, INSTRUCTIONS
+from netgpt.service import DISPLAY_PATH, MCP_PATH, build_service, listen_address
 from netgpt.statistics import Poller
 
 from fakes import FakePlatform
@@ -37,11 +37,11 @@ MCP_ACCEPT = {"Accept": "application/json, text/event-stream"}
 
 
 @asynccontextmanager
-async def mcp_client(service: Starlette, headers: dict[str, str] = BEARER) -> AsyncIterator[Client]:
-    """An MCP client of the service's /mcp over streamable HTTP, with the service running."""
+async def mcp_client(service: Starlette, headers: dict[str, str] = BEARER, path: str = MCP_PATH) -> AsyncIterator[Client]:
+    """An MCP client of the service's tools at path over streamable HTTP, with the service running."""
     async with service.router.lifespan_context(service):
         http = httpx2.AsyncClient(transport=httpx2.ASGITransport(service), base_url=SERVED, headers=headers)
-        async with http, Client(streamable_http_client(f"{SERVED}/mcp", http_client=http)) as client:
+        async with http, Client(streamable_http_client(f"{SERVED}{path}", http_client=http)) as client:
             yield client
 
 
@@ -99,12 +99,40 @@ async def test_the_mcp_tools_read_devices_live_where_the_api_shares_their_answer
         assert len(table_reads) == 3 * shared
 
 
+@pytest.mark.anyio
+async def test_a_client_that_can_draw_gets_display_and_chart_at_their_own_endpoint(inventory: Inventory) -> None:
+    poller = Poller(inventory, platforms={"fake": FakePlatform}, interval=30)
+    service = build_service(Engine(inventory, platforms={"fake": FakePlatform}, statistics=poller), TOKEN)
+    async with mcp_client(service, path=DISPLAY_PATH) as client:
+        offered = {tool.name for tool in (await client.list_tools()).tools}
+        assert {"display", "chart", "interface_traffic", "topology"} <= offered
+
+
+@pytest.mark.anyio
+async def test_a_client_asks_for_the_answer_limit_its_model_can_take(inventory: Inventory) -> None:
+    service = build_service(Engine(inventory, platforms={"fake": FakePlatform}), TOKEN)
+    async with mcp_client(service, {**BEARER, ANSWER_HEADER: "5"}) as client:
+        refused = await client.call_tool("lldp_neighbors", {})
+        assert refused.is_error and "more than the 5 one answer may have here" in refused.content[0].text
+    # The service's own limit is far above that, for a client that doesn't say.
+    async with mcp_client(build_service(Engine(inventory, platforms={"fake": FakePlatform}), TOKEN)) as client:
+        assert not (await client.call_tool("lldp_neighbors", {})).is_error
+
+
+def test_an_answer_limit_that_isnt_a_whole_number_is_refused_before_the_tools_see_it(inventory: Inventory) -> None:
+    with TestClient(build_service(Engine(inventory, platforms={"fake": FakePlatform}), TOKEN), base_url=SERVED) as client:
+        for path in (MCP_PATH, DISPLAY_PATH):
+            refused = client.post(path, json=TOOLS_LIST, headers={**MCP_ACCEPT, **BEARER, ANSWER_HEADER: "lots"})
+            assert refused.status_code == 400 and ANSWER_HEADER in refused.json()["error"]
+
+
 def test_the_mcp_tools_answer_nothing_without_the_token_as_a_bearer_token(inventory: Inventory) -> None:
     with TestClient(build_service(Engine(inventory, platforms={"fake": FakePlatform}), TOKEN), base_url=SERVED) as client:
         for headers, cookies in (({}, {}), ({"Authorization": "Bearer guess"}, {}), ({}, {COOKIE: TOKEN})):
             client.cookies = cookies
-            refused = client.post("/mcp", json=TOOLS_LIST, headers={**MCP_ACCEPT, **headers})
-            assert refused.status_code == 401 and refused.headers["www-authenticate"] == "Bearer"
+            for path in (MCP_PATH, DISPLAY_PATH):
+                refused = client.post(path, json=TOOLS_LIST, headers={**MCP_ACCEPT, **headers})
+                assert refused.status_code == 401 and refused.headers["www-authenticate"] == "Bearer"
         # The page's cookie was sent: the API takes it.
         assert client.get("/api/v1/devices").status_code == 200
         client.cookies = {}

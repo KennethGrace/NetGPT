@@ -3,7 +3,9 @@ netgpt-chat talks to the network through a local model served by Ollama.
 
 It builds the NetGPT MCP server in-process and drives it through an MCP client,
 so the model sees exactly the tools and instructions any other MCP client sees,
-and device output never leaves the machine. The chat runs the tool-calling loop
+and device output never leaves the machine. With --engine, the same client talks
+to a netgpt-engine's tools over HTTP instead (netgpt.remote), and the chat reads
+no device and polls nothing itself. The chat runs the tool-calling loop
 itself: each model reply either calls tools, whose results go back to the
 model, or answers the question. Replies stream from Ollama, and a ChatObserver
 sees the model's thinking, text, and tool calls as they arrive, which is how the
@@ -31,8 +33,9 @@ from prompt_toolkit import PromptSession
 from netgpt import REPOSITORY, __version__
 from netgpt.engine import Engine
 from netgpt.inventory import Inventory
+from netgpt.remote import RemoteEngine, RemoteError
 from netgpt.server import build_server, tokens_in
-from netgpt.service import listen_address
+from netgpt.service import TOKEN_ENV, listen_address
 from netgpt.statistics import DEFAULT_INTERVAL, Poller
 from netgpt.store import STORE_HELP, StoreError, check_store, open_store
 
@@ -489,27 +492,36 @@ async def interactive(chat: Chat, observer: ChatObserver) -> None:
 
 async def run(args: argparse.Namespace) -> int:
     """Serve the web page, answer the questions given, or chat in the terminal. Returns the exit status."""
-    inventory = Inventory.load(Path(args.inventory))
     options: dict[str, Any] = {"num_ctx": args.context}
     if args.threads:
         options["num_thread"] = args.threads
     timeout = httpx.Timeout(args.timeout, connect=10.0)
-    statistics = None
-    if args.poll_interval > 0:
+    # Only the web page can show the map, so only it gets the tool that draws one.
+    display = args.web is not None
+    engine: Engine | RemoteEngine
+    if args.engine:
         try:
-            store = open_store(args.store)
-            # Find out now if the store can't be used, rather than when the server starts polling.
-            await check_store(store)
-        except StoreError as error:
+            engine = await RemoteEngine.reach(args.engine, os.environ[TOKEN_ENV])
+        except RemoteError as error:
             progress(str(error), RED)
             return 1
-        statistics = Poller(inventory, interval=args.poll_interval, store=store)
-    # Only the web page can show the map, so only it gets the tool that draws one.
-    engine = Engine(inventory, statistics=statistics)
-    async with (
-        Client(build_server(engine, display=args.web is not None, max_answer=answer_limit(args.context))) as client,
-        httpx.AsyncClient(base_url=args.ollama, timeout=timeout) as http,
-    ):
+        tools = engine.tools(display, answer_limit(args.context), args.timeout)
+    else:
+        inventory = Inventory.load(Path(args.inventory))
+        statistics = None
+        interval = DEFAULT_INTERVAL if args.poll_interval is None else args.poll_interval
+        if interval > 0:
+            try:
+                store = open_store(args.store)
+                # Find out now if the store can't be used, rather than when the server starts polling.
+                await check_store(store)
+            except StoreError as error:
+                progress(str(error), RED)
+                return 1
+            statistics = Poller(inventory, interval=interval, store=store)
+        engine = Engine(inventory, statistics=statistics)
+        tools = Client(build_server(engine, display=display, max_answer=answer_limit(args.context)))
+    async with tools as client, httpx.AsyncClient(base_url=args.ollama, timeout=timeout) as http:
         try:
             think = args.think if args.think is not None else await supports_thinking(http, args.model)
         except ChatError as error:
@@ -587,11 +599,16 @@ def main() -> None:
     parser.add_argument(
         "--poll-interval",
         type=float,
-        default=DEFAULT_INTERVAL,
         help="Seconds between polls of every device's interface counters, which interface_traffic reads. "
-        "0 turns polling, and the tool, off (default: %(default)g).",
+        f"0 turns polling, and the tool, off (default: {DEFAULT_INTERVAL:g}).",
     )
     parser.add_argument("--store", metavar="memory|URL", help=STORE_HELP)
+    parser.add_argument(
+        "--engine",
+        metavar="URL",
+        help="Use the netgpt-engine at URL (http://HOST:PORT) instead of an engine of the chat's own: its inventory, "
+        f"its tools, and its polling. Its token comes from ${TOKEN_ENV}.",
+    )
     parser.add_argument(
         "--web",
         type=listen_address,
@@ -601,9 +618,14 @@ def main() -> None:
     )
     parser.add_argument("--log-level", default="ERROR", help="Logging level, written to stderr.")
     args = parser.parse_args()
-    if args.inventory is None:
-        parser.error("--inventory is required (or set NETGPT_INVENTORY).")
-    if args.poll_interval < 0:
+    if args.engine:
+        if args.poll_interval is not None or args.store:
+            parser.error("With --engine, the engine polls: give --poll-interval and --store to netgpt-engine.")
+        if not os.environ.get(TOKEN_ENV):
+            parser.error(f"--engine needs the engine's token in ${TOKEN_ENV}.")
+    elif args.inventory is None:
+        parser.error("--inventory is required (or set NETGPT_INVENTORY), unless --engine names an engine to use.")
+    if args.poll_interval is not None and args.poll_interval < 0:
         parser.error("--poll-interval can't be negative; 0 turns polling off.")
     if args.web and args.questions:
         parser.error("--web serves a page for asking questions; leave the questions off the command line.")

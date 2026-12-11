@@ -16,7 +16,8 @@ A tool call streams twice: as it starts ("calling", so the page can show which
 devices the model is asking while it waits), and with its result ("tool").
 
 The engine's API (netgpt.api) is mounted at /api/v1, and takes the page's cookie,
-so the page reads the network from it like any other frontend. Before the model
+so the page reads the network from it like any other frontend. With --engine, the
+API is netgpt-engine's, passed through (netgpt.remote). Before the model
 draws anything, the map shows the whole network from /api/v1/view. When the model
 calls display, its tool event carries the view, and the page draws it on the map
 (map.js, laid out by the vendored d3-force library). When it calls chart, the event
@@ -48,6 +49,7 @@ from netgpt import REPOSITORY, __version__
 from netgpt.api import COOKIE, build_api
 from netgpt.chat import CHART_TOOL, DISPLAY_TOOL, Chat, ChatError, ChatObserver
 from netgpt.engine import Engine
+from netgpt.remote import RemoteEngine
 
 # What each of the page's files is served as, by its extension. Every file under static/ with one of them is served.
 MEDIA_TYPES = {
@@ -147,10 +149,11 @@ def read_assets(folder: Traversable, prefix: str = "") -> dict[str, tuple[bytes,
     return found
 
 
-def build_app(chat: Chat, token: str, engine: Engine) -> Starlette:
+def build_app(chat: Chat, token: str, engine: Engine | RemoteEngine) -> Starlette:
     """
     Build the web app serving one conversation, for browsers holding the token, with
-    the engine's API beside it at /api/v1, which the page reads the network from.
+    the engine's API beside it at /api/v1, which the page reads the network from: its
+    own engine's, or a remote engine's passed through.
     """
     assets = read_assets(files("netgpt") / "static")
     expected = token.encode()
@@ -196,7 +199,7 @@ def build_app(chat: Chat, token: str, engine: Engine) -> Starlette:
         "repository": REPOSITORY,
         "context": chat.context,
         "replies": chat.replies,
-        "platforms": dict(Counter(device.platform for device in engine.inventory.devices)),
+        "platforms": dict(Counter(device.platform for device in engine.devices())),
     }
 
     async def conversation(request: Request) -> Response:
@@ -259,12 +262,12 @@ def build_app(chat: Chat, token: str, engine: Engine) -> Starlette:
             Route("/api/conversation", requires_sign_in(conversation)),
             Route("/api/ask", requires_sign_in(ask), methods=["POST"]),
             Route("/api/reset", requires_sign_in(reset), methods=["POST"]),
-            Mount("/api/v1", app=build_api(engine, token)),
+            Mount("/api/v1", app=build_api(engine, token) if isinstance(engine, Engine) else engine.api(token)),
         ]
     )
 
 
-async def serve(chat: Chat, host: str, port: int, token: str, engine: Engine) -> None:
+async def serve(chat: Chat, host: str, port: int, token: str, engine: Engine | RemoteEngine) -> None:
     """Serve the chat page, and the engine's API, until interrupted."""
     # No access log: the first request's URL carries the token.
     config = uvicorn.Config(build_app(chat, token, engine), host=host, port=port, log_level="warning", access_log=False)

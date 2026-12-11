@@ -15,7 +15,7 @@ from netgpt.engine import Engine
 from netgpt.inventory import Inventory, InventoryError
 from netgpt.platforms import PlatformError
 from netgpt.primitives import PingResult
-from netgpt.server import build_server
+from netgpt.server import ANSWER_HEADER, asked_limit, build_server
 from netgpt.statistics import Poller
 
 from fakes import FakePlatform
@@ -324,3 +324,13 @@ async def test_show_output_is_cut_off_where_an_answer_would_be_too_big(inventory
     assert result.structured_content["truncated"] is True
     # About 3 characters a token.
     assert result.structured_content["output"].startswith("leaf1: ran s\n... [truncated at 12 characters]")
+
+
+def test_an_answer_limit_asked_for_is_a_whole_number_of_tokens_and_zero_is_none() -> None:
+    assert asked_limit(None, 20_000) == 20_000
+    assert asked_limit({}, 20_000) == 20_000
+    assert asked_limit({ANSWER_HEADER: " 8192 "}, 20_000) == 8192
+    assert asked_limit({ANSWER_HEADER: "0"}, 20_000) is None
+    for wrong in ("", "-5", "8k", "1e4", "\u0663"):
+        with pytest.raises(ValueError, match=ANSWER_HEADER):
+            asked_limit({ANSWER_HEADER: wrong}, 20_000)
