@@ -12,11 +12,12 @@ and the Age header says how old the oldest answer behind a response is. A reques
 with Cache-Control: no-cache reads every device again. The MCP tools always read
 live.
 
-Every request needs the token: as a bearer token (Authorization: Bearer ...) from a
-program, or the page's cookie from the browser. There is no CORS: a frontend's
-browser app reaches the API through its own backend, which holds the token. A
+Every request needs a login (netgpt.auth): the token, or an access token from the
+engine's issuer, as a bearer token (Authorization: Bearer ...) from a program, or
+the page's cookie from the browser. There is no CORS: a frontend's browser app
+reaches the API through its own backend, which holds the login. A
 request the engine won't answer gets a Refusal that says why, in the tools' words:
-400 for the request, 401 without the token, 404 for a route that isn't one (traffic
+400 for the request, 401 without a login, 404 for a route that isn't one (traffic
 and chart are routes only while the engine polls), 405 for the wrong method, 501
 for a command the device's platform can't run yet, 502 when the device fails it,
 and 503 when the store fails. A command's body must be JSON, so a form on another
@@ -27,7 +28,6 @@ it, and renaming or removing one would make a v2.
 from __future__ import annotations
 
 import math
-import secrets
 from collections.abc import Awaitable, Callable
 from typing import Any, get_origin
 
@@ -38,6 +38,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from netgpt.auth import Access, Refused
 from netgpt.engine import Engine, RequestError, SharedReads, Table
 from netgpt.filters import FilterError
 from netgpt.forwarding import TraceError
@@ -222,36 +223,40 @@ def validated(model: type[Query], given: dict[str, Any]) -> Any:
         raise RequestError(" ".join(problems)) from None
 
 
-def holds_token(request: Request, expected: bytes, cookie: bool = True) -> bool:
-    """Whether the request carries the token: as a bearer token, or (if cookie) as the page's cookie."""
-    scheme, _, offered = request.headers.get("authorization", "").partition(" ")
-    if scheme.lower() == "bearer":
-        return secrets.compare_digest(offered.strip().encode(), expected)
-    return cookie and secrets.compare_digest(request.cookies.get(COOKIE, "").encode(), expected)
-
-
 def refusal(message: str, status: int) -> JSONResponse:
     return JSONResponse(Refusal(error=message).model_dump(mode="json"), status_code=status, headers=HEADERS)
 
 
-def build_api(engine: Engine, token: str, shared: SharedReads | None = None) -> Starlette:
+def unadmitted(refused: Refused) -> JSONResponse:
+    """The answer to a request without a login: 401 asks for a bearer token, and 503 says the issuer can't be asked."""
+    response = refusal(refused.message, refused.status)
+    if refused.status == 401:
+        response.headers["WWW-Authenticate"] = "Bearer"
+    return response
+
+
+def build_api(engine: Engine, access: str | Access, shared: SharedReads | None = None) -> Starlette:
     """
-    Build the API on an engine, for requests holding the token. It shares devices'
-    answers through shared: by default, for one poll interval. Mount it at /api/v1,
-    or serve it alone.
+    Build the API on an engine, for requests access admits: a token alone stands for
+    that token as a bearer token or the page's cookie. It shares devices' answers
+    through shared: by default, for one poll interval. Mount it at /api/v1, or serve
+    it alone.
     """
     if shared is None:
         shared = SharedReads(engine.statistics.interval if engine.statistics else DEFAULT_MAX_AGE)
     # Imported here, since the contract names this module's Refusal.
     from netgpt.contract import schema as written
 
-    expected = token.encode()
+    if isinstance(access, str):
+        access = Access(access, cookie=COOKIE)
     schema = written()
 
     async def respond(request: Request, handler: Handler, asking: Engine) -> Response:
         """The handler's record, or the refusal that says why there isn't one."""
-        if not holds_token(request, expected):
-            return refusal("Send the token: Authorization: Bearer <token>.", 401)
+        try:
+            await access.admit(request)
+        except Refused as refused:
+            return unadmitted(refused)
         try:
             found = await handler(request, asking)
         except REFUSED as error:

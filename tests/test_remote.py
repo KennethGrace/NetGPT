@@ -16,6 +16,7 @@ import pytest
 from starlette.applications import Starlette
 
 from netgpt.api import COOKIE
+from netgpt.auth import ClientCredentials, Issuer
 from netgpt.chat import Chat
 from netgpt.engine import Engine
 from netgpt.inventory import Inventory
@@ -24,7 +25,7 @@ from netgpt.service import build_service
 from netgpt.statistics import Poller
 from netgpt.web import build_app
 
-from fakes import FakePlatform, ScriptedOllama, calls, says
+from fakes import FakeIssuer, FakePlatform, ScriptedOllama, calls, says
 
 ENGINE_TOKEN = "correct-horse-battery-staple"
 PAGE_TOKEN = "tr0ub4dor-and-3"
@@ -133,3 +134,83 @@ async def test_the_page_reads_the_engines_api_through_the_chat_with_its_own_toke
             # Only the engine's API is passed through, not the rest of the engine.
             escaped = await page.get("/api/v1/%2E%2E/mcp")
             assert escaped.status_code == 404 and escaped.json()["error"] == "There is no route '../mcp'."
+
+
+@pytest.mark.anyio
+async def test_the_chat_logs_in_to_an_engine_as_a_client_of_its_issuer(inventory: Inventory) -> None:
+    fake = FakeIssuer(audience=SERVED)
+    issuer = Issuer(fake.url, SERVED, transport=fake.transport)
+    service = build_service(Engine(inventory, platforms={"fake": FakePlatform}), None, issuer=issuer)
+    login = ClientCredentials(fake.url, "netgpt-chat", fake.clients["netgpt-chat"], transport=fake.transport)
+    async with service.router.lifespan_context(service):
+        remote = await RemoteEngine.reach(
+            SERVED, login, api_transport=httpx.ASGITransport(service), mcp_transport=httpx2.ASGITransport(service)
+        )
+        async with remote.tools(display=True, max_answer=0, timeout=30) as client, ScriptedOllama().client() as http:
+            assert not (await client.call_tool("list_devices", {})).is_error
+            chat = Chat(client, http, "scripted", {"num_ctx": 32768})
+            await chat.start()
+            page = httpx.AsyncClient(transport=httpx.ASGITransport(build_app(chat, PAGE_TOKEN, remote)), base_url=SERVED)
+            async with page:
+                page.cookies.set(COOKIE, PAGE_TOKEN)
+                assert (await page.get("/api/v1/devices")).status_code == 200
+    # One login served the reach, the tools, and the page: the token is kept until it is about to expire.
+    assert fake.fetches["/realms/netgpt/protocol/openid-connect/token"] == 1
+
+
+@pytest.mark.anyio
+async def test_a_chat_the_issuer_or_the_engine_refuses_says_which_and_why(inventory: Inventory) -> None:
+    fake = FakeIssuer(audience=SERVED)
+    service = build_service(
+        Engine(inventory, platforms={"fake": FakePlatform}), None, issuer=Issuer(fake.url, SERVED, transport=fake.transport)
+    )
+    transports = {"api_transport": httpx.ASGITransport(service), "mcp_transport": httpx2.ASGITransport(service)}
+    wrong_secret = ClientCredentials(fake.url, "netgpt-chat", "guess", transport=fake.transport)
+    with pytest.raises(RemoteError, match="refused netgpt-chat's login: Invalid client or Invalid client credentials"):
+        await RemoteEngine.reach(SERVED, wrong_secret, **transports)
+    # An engine at another address than the one Keycloak writes into the tokens.
+    elsewhere = build_service(
+        Engine(inventory, platforms={"fake": FakePlatform}),
+        None,
+        issuer=Issuer(fake.url, "http://192.0.2.10:8081", transport=fake.transport),
+    )
+    login = ClientCredentials(fake.url, "netgpt-chat", fake.clients["netgpt-chat"], transport=fake.transport)
+    with pytest.raises(RemoteError, match=r"refused netgpt-chat's token from http://keycloak\.test/realms/netgpt: The token "
+                       r"isn't for this engine: its audience must include http://192\.0\.2\.10:8081\."):
+        await RemoteEngine.reach(SERVED, login, api_transport=httpx.ASGITransport(elsewhere))
+
+
+@pytest.mark.anyio
+async def test_a_login_refused_in_the_middle_of_a_chat_fails_that_call_and_not_the_chat(inventory: Inventory) -> None:
+    fake = FakeIssuer(audience=SERVED)
+    service = build_service(
+        Engine(inventory, platforms={"fake": FakePlatform}), None, issuer=Issuer(fake.url, SERVED, transport=fake.transport)
+    )
+    clock = [0.0]
+    secret = fake.clients["netgpt-chat"]
+    login = ClientCredentials(fake.url, "netgpt-chat", secret, transport=fake.transport, clock=lambda: clock[0])
+    ollama = ScriptedOllama(
+        calls("list_devices", {}),
+        says("Keycloak refused NetGPT's login, so I couldn't list the devices."),
+        calls("list_devices", {}),
+        says("leaf1 and leaf2."),
+    )
+    async with service.router.lifespan_context(service):
+        remote = await RemoteEngine.reach(
+            SERVED, login, api_transport=httpx.ASGITransport(service), mcp_transport=httpx2.ASGITransport(service)
+        )
+        async with remote.tools(display=False, max_answer=0, timeout=30) as client, ollama.client() as http:
+            chat = Chat(client, http, "scripted", {"num_ctx": 32768})
+            await chat.start()
+            # The token is due for renewal, and the issuer no longer takes the chat's secret.
+            fake.clients["netgpt-chat"] = "rotated"
+            clock[0] += 1000
+            await chat.ask("Which devices are there?")
+            failed = next(message for message in chat.messages if message.get("tool_name") == "list_devices")
+            assert failed["content"].startswith("NetGPT couldn't run list_devices: ")
+            assert "refused netgpt-chat's login: Invalid client or Invalid client credentials" in failed["content"]
+            # The session outlived it: once the issuer takes the secret again, the next call goes through.
+            fake.clients["netgpt-chat"] = secret
+            assert await chat.ask("And now?") == "leaf1 and leaf2."
+            answered = [message for message in chat.messages if message.get("tool_name") == "list_devices"][-1]
+            assert "leaf1" in answered["content"] and "couldn't" not in answered["content"]

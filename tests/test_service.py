@@ -1,6 +1,7 @@
 """
 Tests for netgpt-engine's service: the engine's API at /api/v1 and its MCP tools at
-/mcp, for the token, with the engine polling for as long as the service runs.
+/mcp, for the token or an issuer's access tokens, with the engine polling for as
+long as the service runs.
 Starlette's TestClient runs the service's lifespan, as uvicorn would; the MCP tests
 run it themselves, and talk to /mcp through the MCP SDK's own HTTP client.
 """
@@ -12,6 +13,7 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import httpx
 import httpx2
 import pytest
 from mcp import Client
@@ -20,13 +22,14 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from netgpt.api import COOKIE
+from netgpt.auth import Issuer
 from netgpt.engine import Engine
 from netgpt.inventory import Inventory
 from netgpt.server import ANSWER_HEADER, INSTRUCTIONS
 from netgpt.service import DISPLAY_PATH, MCP_PATH, build_service, listen_address
 from netgpt.statistics import Poller
 
-from fakes import FakePlatform
+from fakes import FakeIssuer, FakePlatform
 
 TOKEN = "correct-horse-battery-staple"
 BEARER = {"Authorization": f"Bearer {TOKEN}"}
@@ -123,7 +126,7 @@ def test_an_answer_limit_that_isnt_a_whole_number_is_refused_before_the_tools_se
     with TestClient(build_service(Engine(inventory, platforms={"fake": FakePlatform}), TOKEN), base_url=SERVED) as client:
         for path in (MCP_PATH, DISPLAY_PATH):
             refused = client.post(path, json=TOOLS_LIST, headers={**MCP_ACCEPT, **BEARER, ANSWER_HEADER: "lots"})
-            assert refused.status_code == 400 and ANSWER_HEADER in refused.json()["error"]
+            assert refused.status_code == 400 and ANSWER_HEADER in refused.json()["error"]["message"]
 
 
 def test_the_mcp_tools_answer_nothing_without_the_token_as_a_bearer_token(inventory: Inventory) -> None:
@@ -137,6 +140,53 @@ def test_the_mcp_tools_answer_nothing_without_the_token_as_a_bearer_token(invent
         assert client.get("/api/v1/devices").status_code == 200
         client.cookies = {}
         assert client.post("/mcp", json=TOOLS_LIST, headers={**MCP_ACCEPT, **BEARER}).status_code == 200
+
+
+@pytest.mark.anyio
+async def test_an_engine_with_an_issuer_takes_its_access_tokens_on_the_api_and_the_tools(inventory: Inventory) -> None:
+    fake = FakeIssuer(audience=SERVED)
+
+    def service() -> Starlette:
+        """The engine's service with no token of its own, for the issuer's tokens; one for each time it runs."""
+        issuer = Issuer(fake.url, SERVED, transport=fake.transport)
+        return build_service(Engine(inventory, platforms={"fake": FakePlatform}), None, issuer=issuer)
+
+    bearer = {"Authorization": f"Bearer {fake.mint()}"}
+    with TestClient(service(), base_url=SERVED) as client:
+        assert client.get("/api/v1/devices", headers=bearer).status_code == 200
+        # With no token of its own, the engine takes none: not one made up, and not a cookie.
+        client.cookies = {COOKIE: TOKEN}
+        assert client.get("/api/v1/devices", headers=BEARER).status_code == 401
+        assert client.get("/api/v1/devices").status_code == 401
+        client.cookies = {}
+        expired = client.get("/api/v1/devices", headers={"Authorization": f"Bearer {fake.mint(exp=1_000_000_000)}"})
+        assert expired.status_code == 401 and expired.json()["error"].startswith("The token has expired")
+        for path in (MCP_PATH, DISPLAY_PATH):
+            refused = client.post(path, json=TOOLS_LIST, headers=MCP_ACCEPT)
+            assert refused.status_code == 401 and refused.headers["www-authenticate"] == "Bearer"
+            # In MCP's terms, so a client says why its call failed.
+            assert refused.json() == {
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32001, "message": f"Send an access token from {fake.url}: Authorization: Bearer <token>."},
+            }
+    for path in (MCP_PATH, DISPLAY_PATH):
+        async with mcp_client(service(), bearer, path) as tools:
+            assert "list_devices" in {tool.name for tool in (await tools.list_tools()).tools}
+
+
+def test_an_engine_whose_issuer_cant_be_reached_answers_503(inventory: Inventory) -> None:
+    fake = FakeIssuer(audience=SERVED)
+
+    def down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("Connection refused")
+
+    issuer = Issuer(fake.url, SERVED, transport=httpx.MockTransport(down))
+    with TestClient(build_service(Engine(inventory, platforms={"fake": FakePlatform}), TOKEN, issuer=issuer)) as client:
+        unreachable = client.get("/api/v1/devices", headers={"Authorization": f"Bearer {fake.mint()}"})
+        assert unreachable.status_code == 503 and "can't reach the issuer" in unreachable.json()["error"]
+        # The engine's own token doesn't need the issuer.
+        assert client.get("/api/v1/devices", headers=BEARER).status_code == 200
 
 
 def test_on_loopback_the_mcp_tools_refuse_a_request_naming_another_host(inventory: Inventory) -> None:

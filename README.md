@@ -126,14 +126,14 @@ The repository's [`.mcp.json`](.mcp.json) registers the server with Claude Code 
 python -m netgpt --inventory lab/inventory.yml
 ```
 
-`netgpt-engine` (see [The API](#the-api)) serves the same tools over HTTP at `/mcp`, for a client on another machine, or several clients at once. They read the devices live, as over stdio, and `interface_traffic` is there while the engine polls, which it does for as long as it runs. Send the engine's token as a bearer token. In Claude Code, a configuration that reads it from the environment, rather than keeping it in the file:
+`netgpt-engine` (see [The API](#the-api)) serves the same tools over HTTP at `/mcp`, for a client on another machine, or several clients at once. They read the devices live, as over stdio, and `interface_traffic` is there while the engine polls, which it does for as long as it runs. Send the engine's token as a bearer token (or an access token from its issuer: [Logging in with Keycloak](#logging-in-with-keycloak)). In Claude Code, a configuration that reads it from the environment, rather than keeping it in the file:
 
 ```json
 {"mcpServers": {"netgpt": {"type": "http", "url": "http://127.0.0.1:8081/mcp",
   "headers": {"Authorization": "Bearer ${NETGPT_ENGINE_TOKEN}"}}}}
 ```
 
-Each request stands on its own (stateless streamable HTTP, answered with JSON), so a client carries on across the engine's restarts. Listening on loopback, `/mcp` refuses a request that names any other host, so a web page can't reach it by rebinding its own name to 127.0.0.1.
+Each request stands on its own (stateless streamable HTTP, answered with JSON), so a client carries on across the engine's restarts. A request the engine refuses before the tools see it (no login, or a malformed answer limit) gets a JSON-RPC error saying why. Listening on loopback, `/mcp` refuses a request that names any other host, so a web page can't reach it by rebinding its own name to 127.0.0.1.
 
 `--max-answer` sets the tools' answer limit, as it does for `netgpt-mcp`. A client that knows how much its model can take asks for its own in a `NetGPT-Max-Answer` header, in tokens (0 for no limit). A client that can show what the model draws, such as netgpt-chat's page, uses `/mcp/display` instead, which also offers `display`, and `chart` while the engine polls.
 
@@ -152,7 +152,7 @@ The default model, `gemma4:e4b`, runs on CPU alone: about 14 tokens/s on 16 thre
 
 The chat lets the model think before each reply when the model supports it. That is slow on CPU, but small models need it for anything multi-step. On the lab, gemma4:e4b answered "find the host behind leaf2 and check that leaf1 can reach it" and "trace the path from host1 to host2" correctly 4 times out of 4 with thinking, taking about 3 minutes per question, and 0 times out of 4 without, at about 25 seconds per question. `--no-think` is fine for single lookups such as "what is cabled to spine1?".
 
-With `--engine URL`, the chat uses a `netgpt-engine` instead of building the server itself: the engine's inventory, its tools over HTTP, and its polling, with the engine's token from `$NETGPT_ENGINE_TOKEN`. The chat reads no device and polls nothing, so however many chats and pages use one engine, its store has one poller. The chat still asks for the answer limit its own context allows.
+With `--engine URL`, the chat uses a `netgpt-engine` instead of building the server itself: the engine's inventory, its tools over HTTP, and its polling. It logs in with the engine's token from `$NETGPT_ENGINE_TOKEN`, or as a client of the engine's issuer with `--engine-credentials` ([Logging in with Keycloak](#logging-in-with-keycloak)). The chat reads no device and polls nothing, so however many chats and pages use one engine, its store has one poller. The chat still asks for the answer limit its own context allows.
 
 ```bash
 NETGPT_ENGINE_TOKEN=... netgpt-chat --engine http://127.0.0.1:8081 --web 127.0.0.1:8080
@@ -316,7 +316,7 @@ export NETGPT_ENGINE_TOKEN=$(python -c 'import secrets; print(secrets.token_urls
 netgpt-engine --inventory lab/wan/inventory.yml --listen 127.0.0.1:8081   # --store postgresql://... to keep the counters
 ```
 
-`netgpt-chat --web` serves the same API beside its page, with the page's token: its own engine's, or with `--engine`, the engine's passed through. Every route answers with a record from [the schema](#the-schema) (reads answer GET, and commands POST), and needs the token, sent as `Authorization: Bearer <token>` (`$NETGPT_ENGINE_TOKEN` for `netgpt-engine`, or a random one it prints at startup). The signed-in page's cookie works too. A chat with an engine of its own polls as well as `netgpt-engine` does, so give each its own `--store` (two pollers on one store count errors twice), or point the chat at the engine with `--engine`.
+`netgpt-chat --web` serves the same API beside its page, with the page's token: its own engine's, or with `--engine`, the engine's passed through. Every route answers with a record from [the schema](#the-schema) (reads answer GET, and commands POST), and needs a login, sent as `Authorization: Bearer <token>`: the token (`$NETGPT_ENGINE_TOKEN` for `netgpt-engine`, or a random one it prints at startup), or an access token from the engine's issuer ([Logging in with Keycloak](#logging-in-with-keycloak)). The signed-in page's cookie works too. A chat with an engine of its own polls as well as `netgpt-engine` does, so give each its own `--store` (two pollers on one store count errors twice), or point the chat at the engine with `--engine`.
 
 | Route | Answers with |
 |---|---|
@@ -349,6 +349,28 @@ curl -H "Authorization: Bearer $NETGPT_ENGINE_TOKEN" -H 'Content-Type: applicati
 ```
 
 A command the guard or the limits refuse is a 400, a device that fails it a 502, and one whose platform can't run it yet (such as `ping` on Junos) a 501. A command's body has to be JSON, so a form on another site can't send one.
+
+### Logging in with Keycloak
+
+Instead of one shared token, `netgpt-engine` can take access tokens from an OpenID Connect issuer, where people and programs each log in as themselves, and their tokens expire. `dev/compose.yml` runs Keycloak for development on 127.0.0.1:8180, and `dev/keycloak.py` makes its `netgpt` realm:
+
+```bash
+# KC_BOOTSTRAP_ADMIN_USERNAME and KC_BOOTSTRAP_ADMIN_PASSWORD go in ~/.config/netgpt/keycloak.env (chmod 600)
+podman compose -f dev/compose.yml up -d keycloak
+python dev/keycloak.py        # the realm, a client for each program, and you; run again, it changes nothing
+netgpt-engine --inventory lab/wan/inventory.yml --issuer http://127.0.0.1:8180/realms/netgpt
+netgpt-chat --engine http://127.0.0.1:8081 --engine-credentials ~/.config/netgpt/keycloak-netgpt-chat.json --web 127.0.0.1:8080
+```
+
+The script makes:
+
+- A client for each program (`netgpt-chat`, `xspace`). It writes each one's login (the issuer, the client ID, and its secret) to `~/.config/netgpt/keycloak-CLIENT.json` (chmod 600), and prints none of it. The chat trades the login for an access token, and gets a new one shortly before it expires (Keycloak's last 5 minutes).
+- You, by username alone (the realm asks for no name or email), with a password it makes up in `~/.config/netgpt/keycloak-user.password`.
+- A client scope that writes the engine's URL (`--engine`, by default http://127.0.0.1:8081) into every token's audience. Keycloak can't yet bind a token to the server a client names without an experimental feature, so the scope does it.
+
+The engine takes a token only if it comes from the issuer, is signed with a key the issuer publishes, hasn't expired, and has the engine's own URL in its audience (`--audience`, by default the address the engine listens on). It fetches the issuer's keys at startup, and again only when a token names a key it hasn't seen, so Keycloak isn't asked anything for each request. A refusal says what was wrong: the token expired, is for another service, or names another issuer. Keycloak names itself after the address it was reached at, so the compose file fixes that address (`KC_HOSTNAME`), and the engine's `--issuer` has to be the same URL. With `$NETGPT_ENGINE_TOKEN` set too, the engine also takes that token, for programs not moved to Keycloak yet. With `--issuer` and no token, it takes nothing else.
+
+The page still signs in with its own token, and MCP clients such as Claude Code can't log in through Keycloak yet: those come next.
 
 ## Legacy web app (v0.3)
 

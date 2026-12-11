@@ -26,16 +26,17 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from mcp import Client
-from mcp_types import CallToolResult, Tool
+from mcp import Client, MCPError
+from mcp_types import CallToolResult, TextContent, Tool
 from prompt_toolkit import PromptSession
 
 from netgpt import REPOSITORY, __version__
+from netgpt.auth import LoginError
 from netgpt.engine import Engine
 from netgpt.inventory import Inventory
-from netgpt.remote import RemoteEngine, RemoteError
+from netgpt.remote import CREDENTIALS_ENV, CREDENTIALS_HELP, RemoteEngine, RemoteError, engine_login
 from netgpt.server import build_server, tokens_in
-from netgpt.service import TOKEN_ENV, listen_address
+from netgpt.service import listen_address
 from netgpt.statistics import DEFAULT_INTERVAL, Poller
 from netgpt.store import STORE_HELP, StoreError, check_store, open_store
 
@@ -418,8 +419,13 @@ class Chat:
         name = call["function"]["name"]
         arguments = call["function"].get("arguments") or {}
         observer.tool_started(name, arguments)
-        # Unknown tools and invalid arguments come back as error results for the model to read.
-        result = await self._client.call_tool(name, arguments)
+        # Unknown tools and invalid arguments come back as error results for the model to read, and so does a call
+        # an engine elsewhere refused before its tools saw it: a login its issuer refused, or one the engine did.
+        try:
+            result = await self._client.call_tool(name, arguments)
+        except (LoginError, MCPError) as error:
+            text = f"NetGPT couldn't run {name}: {error}"
+            result = CallToolResult(content=[TextContent(type="text", text=text)], is_error=True)
         text, failed = result_text(result), result.is_error
         room, tokens = self.room(), tokens_in(text)
         if room is not None and tokens > room:
@@ -501,7 +507,7 @@ async def run(args: argparse.Namespace) -> int:
     engine: Engine | RemoteEngine
     if args.engine:
         try:
-            engine = await RemoteEngine.reach(args.engine, os.environ[TOKEN_ENV])
+            engine = await RemoteEngine.reach(args.engine, args.login)
         except RemoteError as error:
             progress(str(error), RED)
             return 1
@@ -607,7 +613,14 @@ def main() -> None:
         "--engine",
         metavar="URL",
         help="Use the netgpt-engine at URL (http://HOST:PORT) instead of an engine of the chat's own: its inventory, "
-        f"its tools, and its polling. Its token comes from ${TOKEN_ENV}.",
+        "its tools, and its polling.",
+    )
+    parser.add_argument(
+        "--engine-credentials",
+        type=Path,
+        metavar="FILE",
+        default=os.environ.get(CREDENTIALS_ENV),
+        help=CREDENTIALS_HELP,
     )
     parser.add_argument(
         "--web",
@@ -621,8 +634,12 @@ def main() -> None:
     if args.engine:
         if args.poll_interval is not None or args.store:
             parser.error("With --engine, the engine polls: give --poll-interval and --store to netgpt-engine.")
-        if not os.environ.get(TOKEN_ENV):
-            parser.error(f"--engine needs the engine's token in ${TOKEN_ENV}.")
+        try:
+            args.login = engine_login(args.engine_credentials)
+        except LoginError as error:
+            parser.error(str(error))
+    elif args.engine_credentials is not None and os.environ.get(CREDENTIALS_ENV) is None:
+        parser.error("--engine-credentials is a login for an engine: give --engine too.")
     elif args.inventory is None:
         parser.error("--inventory is required (or set NETGPT_INVENTORY), unless --engine names an engine to use.")
     if args.poll_interval is not None and args.poll_interval < 0:

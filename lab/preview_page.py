@@ -8,7 +8,8 @@ on the real devices (the WAN lab's, by default) and real polled traffic.
     # then open http://127.0.0.1:8090/?token=preview
 
 With --engine, the preview uses a netgpt-engine's tools and API, as netgpt-chat
---engine does, with the engine's token from $NETGPT_ENGINE_TOKEN.
+--engine does, logged in as a client of the engine's issuer (--engine-credentials)
+or with the engine's token from $NETGPT_ENGINE_TOKEN.
 
 The answers are written for the WAN lab (lab/wan/) as it is deployed. Questions past
 the end of the script get a note that the script has run out.
@@ -32,9 +33,10 @@ from mcp import Client
 from netgpt.chat import Chat, answer_limit
 from netgpt.engine import Engine
 from netgpt.inventory import Inventory
-from netgpt.remote import RemoteEngine
+from netgpt.auth import LoginError
+from netgpt.remote import CREDENTIALS_ENV, CREDENTIALS_HELP, RemoteEngine, engine_login
 from netgpt.server import build_server
-from netgpt.service import TOKEN_ENV, listen_address
+from netgpt.service import listen_address
 from netgpt.statistics import Poller
 from netgpt.web import serve
 
@@ -149,7 +151,7 @@ async def run(args: argparse.Namespace) -> None:
     engine: Engine | RemoteEngine
     tools: contextlib.AbstractAsyncContextManager[Client]
     if args.engine:
-        engine = await RemoteEngine.reach(args.engine, os.environ[TOKEN_ENV])
+        engine = await RemoteEngine.reach(args.engine, args.login)
         tools = engine.tools(display=True, max_answer=answer_limit(CONTEXT), timeout=900)
     else:
         inventory = Inventory.load(args.inventory)
@@ -175,8 +177,16 @@ def main() -> None:
     parser.add_argument("--token", default=os.environ.get("NETGPT_PREVIEW_TOKEN", "preview"), help="The sign-in token.")
     parser.add_argument("--pace", type=float, default=0.04, help="Seconds between the script's streamed chunks.")
     parser.add_argument("--poll-interval", type=float, default=30, help="Seconds between polls of the counters; 0 for none.")
-    parser.add_argument("--engine", metavar="URL", help=f"Use the netgpt-engine at URL, with the token in ${TOKEN_ENV}.")
+    parser.add_argument("--engine", metavar="URL", help="Use the netgpt-engine at URL.")
+    parser.add_argument(
+        "--engine-credentials", type=Path, metavar="FILE", default=os.environ.get(CREDENTIALS_ENV), help=CREDENTIALS_HELP
+    )
     args = parser.parse_args()
+    if args.engine:
+        try:
+            args.login = engine_login(args.engine_credentials)
+        except LoginError as error:
+            parser.error(str(error))
     asyncio.run(run(args))
 
 

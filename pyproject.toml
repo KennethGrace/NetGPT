@@ -20,6 +20,8 @@ dependencies = [
     "prompt_toolkit>=3.0",
     "starlette>=0.40",
     "uvicorn>=0.30",
+    # Checks the access tokens an OpenID Connect issuer signs (netgpt.auth).
+    "pyjwt[crypto]>=2.10",
 ]
 
 [project.optional-dependencies]

@@ -1,18 +1,25 @@
 """
 Fakes shared by the tests: a platform that answers from canned data, a transport
-that replays recorded SR Linux responses, and an Ollama server that streams
-scripted replies.
+that replays recorded SR Linux responses, an Ollama server that streams scripted
+replies, and an OpenID Connect issuer that signs tokens.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
+import functools
+import itertools
 import json
 import re
+import time
+from collections import Counter
 from pathlib import Path
 from typing import Any, NamedTuple
 
 import httpx
+import jwt
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from netgpt.guard import NOKIA_SRLINUX
 from netgpt.platforms import Platform, PlatformError
@@ -437,3 +444,99 @@ class ScriptedOllama:
 
     def messages(self, request: int) -> list[dict[str, Any]]:
         return self.requests[request]["messages"]
+
+
+@functools.cache
+def signing_key(number: int) -> rsa.RSAPrivateKey:
+    """The issuer's numbered RSA key, made once for the whole run: making one takes a while."""
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+class FakeIssuer:
+    """
+    An OpenID Connect issuer, as Keycloak answers for a realm, through a transport:
+    its discovery document, its signing keys (with an encryption key beside them, as
+    Keycloak's), and a token endpoint where a program trades its client ID and secret
+    for an access token. It signs with its newest key, and rotate makes a new one.
+    fetches counts the requests for each path.
+    """
+
+    def __init__(self, url: str = "http://keycloak.test/realms/netgpt", audience: str = "http://127.0.0.1:8081") -> None:
+        self.url = url
+        self.audience = audience
+        # What the discovery document calls the issuer: its own URL, unless a test says otherwise.
+        self.calls_itself = url
+        self.lifetime = 300
+        self.clients = {"netgpt-chat": "s3cret-for-tests"}
+        self.kids: list[str] = []
+        self.fetches: Counter[str] = Counter()
+        self.serial = itertools.count(1)
+        self.transport = httpx.MockTransport(self.handle)
+        self.rotate()
+
+    def rotate(self) -> str:
+        """Sign with a new key from now on, publishing it beside the old ones."""
+        self.kids.append(f"key-{len(self.kids) + 1}")
+        return self.kids[-1]
+
+    def mint(self, kid: str | None = None, **claims: Any) -> str:
+        """An access token for a person, for the engine, signed with the newest key; a claim given as None is left out."""
+        now = int(time.time())
+        found = {
+            "iss": self.url,
+            "aud": [self.audience, "account"],
+            "exp": now + self.lifetime,
+            "iat": now,
+            "jti": f"token-{next(self.serial)}",
+            "typ": "Bearer",
+            "azp": "netgpt-page",
+            "sub": "0f6c0d6e-person",
+            "preferred_username": "ada",
+        }
+        found.update(claims)
+        signer = kid or self.kids[-1]
+        number = self.kids.index(signer) + 1 if signer in self.kids else 99
+        payload = {name: value for name, value in found.items() if value is not None}
+        return jwt.encode(payload, signing_key(number), algorithm="RS256", headers={"kid": signer})
+
+    def program_token(self, client_id: str) -> str:
+        """An access token for a program that logged in with its own secret, as Keycloak makes one."""
+        return self.mint(
+            azp=client_id, client_id=client_id, preferred_username=f"service-account-{client_id}", sub=f"0f6c0d6e-{client_id}"
+        )
+
+    def published(self) -> list[dict[str, Any]]:
+        keys = []
+        for number, kid in enumerate(self.kids, start=1):
+            key = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(signing_key(number).public_key()))
+            keys.append({**key, "kid": kid, "use": "sig", "alg": "RS256"})
+        encryption = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(signing_key(100).public_key()))
+        return [*keys, {**encryption, "kid": "encryption", "use": "enc", "alg": "RSA-OAEP"}]
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        self.fetches[path] += 1
+        base = httpx.URL(self.url).path
+        if path == f"{base}/.well-known/openid-configuration":
+            return httpx.Response(
+                200,
+                json={
+                    "issuer": self.calls_itself,
+                    "jwks_uri": f"{self.url}/protocol/openid-connect/certs",
+                    "token_endpoint": f"{self.url}/protocol/openid-connect/token",
+                },
+            )
+        if path == f"{base}/protocol/openid-connect/certs":
+            return httpx.Response(200, json={"keys": self.published()})
+        if path == f"{base}/protocol/openid-connect/token" and request.method == "POST":
+            scheme, _, encoded = request.headers.get("authorization", "").partition(" ")
+            client_id, _, secret = base64.b64decode(encoded).decode().partition(":") if scheme == "Basic" else ("", "", "")
+            if self.clients.get(client_id) != secret or not secret:
+                refused = {"error": "unauthorized_client", "error_description": "Invalid client or Invalid client credentials"}
+                return httpx.Response(401, json=refused)
+            if b"grant_type=client_credentials" not in request.content:
+                return httpx.Response(400, json={"error": "unsupported_grant_type"})
+            return httpx.Response(
+                200, json={"access_token": self.program_token(client_id), "expires_in": self.lifetime, "token_type": "Bearer"}
+            )
+        return httpx.Response(404, json={"error": "not found"})
