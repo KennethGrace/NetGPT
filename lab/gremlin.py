@@ -31,7 +31,9 @@ One WAN fault isn't configuration: loss, a cable that loses some of what one end
 sends. The gremlin puts netem on that end's port from inside its container, beneath
 SR Linux, which needs the docker group (a tmux server started before you joined it
 lacks it: sg docker -c '...'). Nothing is down and no setting differs, so only the
-interface counters at both ends of the cable show it.
+interface counters at both ends of the cable show it. A lab deployed on another
+machine is reached through that machine's Docker: set NETGPT_LAB_DOCKER as
+DOCKER_HOST would name it (ssh://user@host).
 
 What it broke is kept in the lab's .gremlin.json until it is repaired.
 """
@@ -58,6 +60,8 @@ from netgpt.inventory import Inventory
 VALID = "All changes are valid."
 DISCARDED = "All changes have been discarded. Leaving candidate mode."
 OSPF = "/ network-instance default protocols ospf instance main"
+# The Docker a lab's containers run on, when that isn't this machine's, as DOCKER_HOST names it: ssh://user@host.
+LAB_DOCKER = "NETGPT_LAB_DOCKER"
 
 
 class GremlinError(Exception):
@@ -973,8 +977,11 @@ def in_container(lab: Lab, name: str, commands: tuple[str, ...]) -> str:
     """Run shell commands, one at a time, in a lab device's container, beneath its network OS, and return their output."""
     if not lab.containers:
         raise GremlinError(f"The gremlin doesn't know what containerlab calls the {lab.name} lab's containers.")
-    # Docker, not podman, which a shell may still point at (see CLAUDE.md).
+    # Docker, not podman, which a shell may still point at (see CLAUDE.md): this machine's, or the lab's own.
     environment = {name: value for name, value in os.environ.items() if name != "DOCKER_HOST"}
+    remote = os.environ.get(LAB_DOCKER, "").strip()
+    if remote:
+        environment["DOCKER_HOST"] = remote
     output = []
     for command in commands:
         try:
@@ -986,6 +993,8 @@ def in_container(lab: Lab, name: str, commands: tuple[str, ...]) -> str:
             raise GremlinError(f"{name}: {command}: {error}") from error
         if done.returncode != 0:
             said = (done.stderr or done.stdout).strip()
+            if remote and any(sign in said.lower() for sign in ("permission denied", "cannot connect", "error during connect")):
+                raise GremlinError(f"The lab's Docker, at {remote} (${LAB_DOCKER}), refused: {said}")
             if "permission denied" in said.lower():
                 raise GremlinError(
                     f"Docker refused: {said}. A fault beneath the network OS needs the docker group. A tmux server "
