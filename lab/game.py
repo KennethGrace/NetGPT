@@ -20,6 +20,7 @@ from the repository root with the lab deployed:
     python lab/game.py --lab wan --model ...                                # OSPF faults in the WAN lab
     python lab/game.py --lab wan --pairs --model ...                        # two faults at once
     python lab/game.py --lab wan --anywhere --model ...                     # each fault in a random one of its places
+    python lab/game.py --lab wan --everywhere --faults auth --model ...     # every one of auth's places, once each
     python lab/game.py --lab wan --no-history --model ...                   # without what changed since before the break
     python lab/game.py --scoreboard                                         # add --answers to read them
     python lab/game.py --rejudge --model ... --ollama ...                   # judge every round again
@@ -34,7 +35,7 @@ the answers where the two disagree.
 Rounds are appended to lab/.scoreboard.jsonl, each marked with its lab and the NetGPT
 commit it was played against, plus a fingerprint of any uncommitted changes to src/.
 The scoreboard has a table for each lab, and keeps rounds played with faults in their
-usual places apart from rounds played --anywhere. Each answered round's whole conversation (the
+usual places apart from rounds played --anywhere or --everywhere. Each answered round's whole conversation (the
 instructions, the tools as offered, the model's thinking and calls, and every tool
 result) goes to lab/.transcripts/, named in the round's "transcript".
 """
@@ -406,14 +407,21 @@ async def play(args: argparse.Namespace) -> None:
     if strays:
         raise GremlinError(f"Not faults in the {lab.name} lab: {', '.join(strays)}. Its faults are {', '.join(lab.faults)}.")
     inventory = Inventory.load(args.inventory or lab.inventory)
-    if args.anywhere and not lab.variants:
+    if (args.anywhere or args.everywhere) and not lab.variants:
         raise GremlinError(f"The {lab.name} lab's faults each have one place.")
+    if args.pairs and args.everywhere:
+        raise GremlinError("--everywhere plays one fault at a time: pairs can only be placed --anywhere.")
+    # Every place, so that two games (with and without history, say) play the same breaks.
+    anywhere = args.anywhere or args.everywhere
     if args.pairs:
         breaks = [list(pair) for pair in lab.pairs] * args.rounds
+    elif args.everywhere:
+        breaks = [[variant.key] for name in args.faults or lab.faults for variant in lab.variants.get(name, ())] * args.rounds
     else:
         breaks = [[name] for name in args.faults or lab.faults] * args.rounds
     random.shuffle(breaks)
-    polled = sorted({name for names in breaks for name in names if lab.faults[name].polled})
+    # A place is named fault@place.
+    polled = sorted({name for names in breaks for name in names if lab.faults[name.split('@')[0]].polled})
     if polled and not args.poll_interval:
         raise GremlinError(f"{', '.join(polled)} can only be found in the counters, so the game has to poll: drop --poll-interval 0.")
     version = netgpt_version()
@@ -421,7 +429,7 @@ async def play(args: argparse.Namespace) -> None:
         think = args.think if args.think is not None else await supports_thinking(http, args.model)
         keep_notes = args.keep_notes
         for number, names in enumerate(breaks, 1):
-            faults = gremlin.place(lab, names, args.anywhere)
+            faults = gremlin.place(lab, names, anywhere)
             print(f"\nRound {number} of {len(breaks)}: {gremlin.complaint(faults)}", flush=True)
             # Each round polls from its start, so what a round's fault did to the counters isn't in the next round's.
             # It reads the tables from its start too, before the break, so with history the model can see what the
@@ -432,7 +440,7 @@ async def play(args: argparse.Namespace) -> None:
                 chat = Chat(client, http, args.model, {"num_ctx": args.context}, think=think,
                             max_rounds=args.max_rounds, keep_notes=keep_notes)
                 await chat.start()
-                record = await play_round(chat, inventory, lab, faults, args.anywhere)
+                record = await play_round(chat, inventory, lab, faults, anywhere)
             keep_notes = chat.keep_notes
             await judge_round(http, args.judge or args.model, record)
             record.update(model=args.model, think=think, max_rounds=args.max_rounds, version=version,
@@ -544,6 +552,10 @@ def main() -> None:
     parser.add_argument("--pairs", action="store_true", help="Play the lab's pairs of faults, two broken at once.")
     parser.add_argument(
         "--anywhere", action="store_true", help="Break each fault in one of its places at random, not its usual one (WAN)."
+    )
+    parser.add_argument(
+        "--everywhere", action="store_true",
+        help="Break each fault in every one of its places, once each (and again for each --rounds), in random order (WAN).",
     )
     parser.add_argument("--rounds", type=int, default=1, help="Rounds of each fault (default: %(default)s).")
     parser.add_argument("--model", default=DEFAULT_MODEL, help=f"Ollama model (default: {DEFAULT_MODEL}).")
