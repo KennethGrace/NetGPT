@@ -197,6 +197,33 @@ def test_the_model_reads_when_each_change_was_on_utc_s_clock_and_how_long_ago() 
     assert clock(noon - 86400, noon) == "2026-12-31 12:00:00"
 
 
+def test_a_device_s_routes_that_changed_alike_between_two_reads_are_one_line_but_each_is_its_own_record() -> None:
+    noon = 1_798_804_800.0
+    before = [route("10.1.0.0/24"), route("10.2.0.0/24"), route("10.10.0.0/24"), route("10.3.0.0/24", via="10.0.0.5"),
+              route("10.9.0.0/24", "static"), route("10.30.0.0/24"), route("10.31.0.0/24")]
+    after = [route("10.9.0.0/24", "static"), route("10.20.0.0/24", via="10.0.0.9"), route("10.21.0.0/24", via="10.0.0.9"),
+             route("10.30.0.0/24", via="10.0.0.5"), route("10.31.0.0/24", via="10.0.0.5")]
+    snapshots = [
+        snapshot("routes", noon - 90, noon - 60, before),
+        snapshot("routes", noon - 30, noon, after),
+        snapshot("routes", noon - 90, noon - 60, [route("10.1.0.0/24")], device="ops-core"),
+        snapshot("routes", noon - 30, noon, [], device="ops-core"),
+    ]
+    found, _ = changes_in(snapshots, since=noon - 900)
+    # Each route's change stays a record of its own, for a client that wants them.
+    assert len(found) == 9
+    lines = change_lines(found, now=noon)
+    assert lines[0].startswith("less than a minute ago (between 11:59:00 and 11:59:30 UTC): hq-core's 3 ospfv2 routes")
+    assert sorted(line.split(" UTC): ")[1] for line in lines) == [
+        "hq-core's 2 ospfv2 routes to 10.20.0.0/24 and 10.21.0.0/24 appeared, each via 10.0.0.9.",
+        "hq-core's 2 ospfv2 routes to 10.30.0.0/24 and 10.31.0.0/24 changed: next_hops from via 10.0.0.1 to via 10.0.0.5.",
+        "hq-core's 3 ospfv2 routes to 10.1.0.0/24, 10.2.0.0/24, and 10.10.0.0/24 are gone; each was via 10.0.0.1.",
+        # Through another next hop, or on another device, a route is told on its own.
+        "hq-core's ospfv2 route to 10.3.0.0/24 is gone; it was via 10.0.0.5.",
+        "ops-core's ospfv2 route to 10.1.0.0/24 is gone; it was via 10.0.0.1.",
+    ]
+
+
 def test_the_changes_tool_says_when_the_history_begins_and_when_nothing_changed() -> None:
     noon = 1_798_804_800.0
     told = describe_changes(Changes(minutes=60, begins=noon - 600, changes=[], gaps=[

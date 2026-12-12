@@ -18,6 +18,7 @@ what the model reads beside a table's rows, and what the changes tool tells.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import itertools
 import json
 from collections.abc import Callable, Sequence
@@ -291,20 +292,72 @@ def state_of(table: str, row: Row) -> str:
     return ""
 
 
+def outcome(table: str, kind: str, before: Row | None, after: Row | None, fields: Sequence[str], several: bool = False) -> str:
+    """
+    What happened to a row, as the rest of a sentence that names it: "is gone; it was
+    full". Several rows that changed alike are told together: "are gone; each was ...".
+    """
+    state = state_of(table, after if after is not None else before or {})
+    if kind == "added":
+        return "appeared" + ((f", each {state}" if several else f": {state}") if state else "")
+    if kind == "removed":
+        return ("are gone" if several else "is gone") + (f"; {'each' if several else 'it'} was {state}" if state else "")
+    said = "; ".join(
+        f"{field} from {value_text(field, (before or {}).get(field))} to {value_text(field, (after or {}).get(field))}"
+        for field in fields
+    )
+    return f"changed: {said}"
+
+
 def told(device: str, table: str, change: RowChange) -> str:
     """A change to one of a device's rows in a sentence."""
     row = change.after if change.after is not None else change.before or {}
-    named = f"{device}'s {row_name(table, row)}"
-    state = state_of(table, row)
-    if change.kind == "added":
-        return f"{named} appeared" + (f": {state}" if state else "")
-    if change.kind == "removed":
-        return f"{named} is gone" + (f"; it was {state}" if state else "")
-    before, after = change.before or {}, change.after or {}
-    fields = "; ".join(
-        f"{field} from {value_text(field, before.get(field))} to {value_text(field, after.get(field))}" for field in change.fields
+    return f"{device}'s {row_name(table, row)} {outcome(table, change.kind, change.before, change.after, change.fields)}"
+
+
+def network_order(prefix: str) -> tuple[int, int, int, str]:
+    """Where a prefix sorts among others: by its address as a number, so 10.0.0.2/32 comes before 10.0.0.11/32."""
+    try:
+        network = ipaddress.ip_network(prefix, strict=False)
+    except ValueError:
+        return (7, 0, 0, prefix)
+    return (network.version, int(network.network_address), network.prefixlen, prefix)
+
+
+def listed(items: Sequence[str]) -> str:
+    """Items in a sentence: a, b, and c."""
+    if len(items) < 3:
+        return " and ".join(items)
+    return f"{', '.join(items[:-1])}, and {items[-1]}"
+
+
+def told_alike(changes: Sequence[TableChange]) -> str:
+    """
+    A device's routes that changed alike between the same two reads, in one sentence:
+    one lost neighbor takes every route through it with it, and a sentence for each
+    would bury the neighbor's.
+    """
+    if len(changes) == 1:
+        return changes[0].says
+    first = changes[0]
+    row = first.after if first.after is not None else first.before or {}
+    instance = row.get("network_instance")
+    within = f" in {instance}" if instance not in (None, "default") else ""
+    prefixes = sorted((str((change.after or change.before or {}).get("prefix")) for change in changes), key=network_order)
+    happened = outcome("routes", first.kind, first.before, first.after, [field.field for field in first.fields], several=True)
+    return f"{first.device}'s {len(changes)} {row.get('protocol')} routes{within} to {listed(prefixes)} {happened}"
+
+
+def alike(change: TableChange) -> tuple[Any, ...] | None:
+    """What a route's change must share with others to be told with them; None for a change told on its own."""
+    if change.table != "routes":
+        return None
+    row = change.after if change.after is not None else change.before or {}
+    fields = [field.field for field in change.fields]
+    return (
+        change.device, change.earliest, change.latest, change.kind, row.get("protocol"), row.get("network_instance"),
+        outcome("routes", change.kind, change.before, change.after, fields),
     )
-    return f"{named} changed: {fields}"
 
 
 def changes_in(
@@ -355,10 +408,19 @@ def changes_in(
 
 
 def change_lines(changes: Sequence[TableChange], now: float) -> list[str]:
-    """Each change as the model reads it: how long ago and between which moments, and what changed."""
+    """
+    Each change as the model reads it: how long ago and between which moments, and
+    what changed. A device's routes that changed alike between the same two reads
+    (from one protocol, in one network instance, through the same next hops) are one
+    line, where the first of them was.
+    """
+    together: dict[Any, list[TableChange]] = {}
+    for index, change in enumerate(changes):
+        together.setdefault(alike(change) or index, []).append(change)
     return [
-        f"{ago(now - change.latest)} (between {clock(change.earliest, now)} and {clock(change.latest, now)} UTC): {change.says}."
-        for change in changes
+        f"{ago(now - group[0].latest)} (between {clock(group[0].earliest, now)} and {clock(group[0].latest, now)} UTC): "
+        f"{told_alike(group)}."
+        for group in together.values()
     ]
 
 

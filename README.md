@@ -61,6 +61,12 @@ The model reads the history where it already looks: the answers of those six tab
 less than a minute ago (between 14:01:30 and 14:02:00 UTC): ops-core's OSPF neighbor 10.0.0.1 on ethernet-1/1.0 is gone; it was full.
 ```
 
+A device's routes that changed alike between the same two reads are one sentence, since a lost neighbor takes every route through it with it:
+
+```
+less than a minute ago (between 14:01:30 and 14:02:00 UTC): ops-dc's 12 ospfv2 routes to 10.0.0.1/32, 10.0.0.2/32, ..., and 10.30.10.0/24 are gone; each was via 10.20.0.0 on ethernet-1/1.0.
+```
+
 A table's changes follow its filters, so `routes` for a destination says what changed in the routes that forward it. The `changes` tool says the same over any window, for any devices and tables, with when the history begins and any time a device couldn't be read.
 
 ## Safety model
