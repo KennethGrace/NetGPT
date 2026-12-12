@@ -41,6 +41,16 @@ class UnsupportedError(PlatformError):
     """The platform does not implement the requested query."""
 
 
+def lldp_off(device: str, why: str) -> PlatformError:
+    """
+    The error for a device that isn't running LLDP, which the topology reports beside
+    the graph: such a device neither sends LLDP nor hears it, so no cable to it shows.
+    """
+    return PlatformError(
+        f"{device}: LLDP isn't running ({why}), so it neither sends LLDP nor hears it, and no cable to it can be found from LLDP."
+    )
+
+
 class Platform(ABC):
     """
     One connection to one device. Use it as an async context manager so the

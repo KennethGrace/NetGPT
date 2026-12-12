@@ -1,6 +1,7 @@
 """
 Tests for NetGPT's SSH logins: no more than SESSIONS_PER_DEVICE connections to
-one device at a time, whatever asks, and a place given back however a login ends.
+one device at a time, whatever asks, a place given back however a login ends,
+and a host that doesn't answer failing the logins behind it at once.
 """
 
 from __future__ import annotations
@@ -13,12 +14,16 @@ import pytest
 
 from netgpt.inventory import Credentials, Device
 from netgpt.platforms.base import PlatformError
-from netgpt.platforms.ssh import SESSIONS_PER_DEVICE, SshLogin
+from netgpt.platforms.ssh import SESSIONS_PER_DEVICE, SshLogin, recently_unanswered
 
 pytestmark = pytest.mark.anyio
 
 # While it holds anything, every login is refused.
 refusing: set[str] = set()
+# Hosts that never answer: a login to one waits until it times out.
+silent: set[str] = set()
+# How many logins were tried to each host.
+attempts: Counter[str] = Counter()
 
 
 class FakeConnection:
@@ -34,10 +39,15 @@ def logins(monkeypatch: pytest.MonkeyPatch) -> Counter[str]:
     """Stand in for asyncssh.connect, and count how many connections are open to each host at the most."""
     monkeypatch.setenv("NETGPT_TEST_PASSWORD", "not-a-real-one")
     refusing.clear()
+    silent.clear()
+    attempts.clear()
     open_now: Counter[str] = Counter()
     most: Counter[str] = Counter()
 
     async def connect(host: str, **options: object) -> FakeConnection:
+        attempts[host] += 1
+        if host in silent:
+            await asyncio.sleep(3600)
         if refusing:
             raise asyncssh.PermissionDenied("no")
         open_now[host] += 1
@@ -93,3 +103,38 @@ async def test_closing_a_login_twice_gives_its_place_back_once(logins: Counter[s
     late = login("192.0.2.3")
     with pytest.raises(TimeoutError):
         await asyncio.wait_for(late.connection(), 0.05)
+
+
+async def test_a_host_that_doesn_t_answer_fails_the_logins_waiting_behind_it_at_once(
+    logins: Counter[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("netgpt.platforms.ssh.TIMEOUT", 0.05)
+    silent.add("192.0.2.5")
+    results = await asyncio.gather(*(login("192.0.2.5").connection() for _ in range(6)), return_exceptions=True)
+    # Only the first logins tried, side by side; the rest failed as theirs had, as soon as their turn came.
+    assert attempts["192.0.2.5"] == SESSIONS_PER_DEVICE
+    assert all(isinstance(result, PlatformError) for result in results)
+    # One sentence for all of them, so a graph's errors name the device once.
+    assert {str(result) for result in results} == {
+        "switch-192.0.2.5: 192.0.2.5 didn't answer an SSH login within 0.05 seconds; "
+        "NetGPT waits 30 seconds before trying it again."
+    }
+
+
+async def test_a_host_that_didn_t_answer_is_tried_again_after_a_while(
+    logins: Counter[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("netgpt.platforms.ssh.TIMEOUT", 0.05)
+    silent.add("192.0.2.6")
+    with pytest.raises(PlatformError, match="didn't answer an SSH login"):
+        await login("192.0.2.6").connection()
+    silent.clear()
+    with pytest.raises(PlatformError, match="didn't answer an SSH login"):
+        await login("192.0.2.6").connection()
+    assert attempts["192.0.2.6"] == 1
+    monkeypatch.setattr("netgpt.platforms.ssh.UNANSWERED_FOR", 0.0)
+    await login("192.0.2.6").connection()
+    assert attempts["192.0.2.6"] == 2
+    # A login that went through forgets that the host once didn't answer.
+    monkeypatch.setattr("netgpt.platforms.ssh.UNANSWERED_FOR", 30.0)
+    assert recently_unanswered("192.0.2.6") is None

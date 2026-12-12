@@ -7,12 +7,17 @@ pins. NetGPT opens a connection per query, and a graph asks several tables of
 every device at once, so no more than SESSIONS_PER_DEVICE connections to one
 device are open at a time: devices on a shared network have only so many VTY
 lines, and the people who use them need some too.
+
+A host that doesn't answer a login is remembered for UNANSWERED_FOR seconds, so
+the queries waiting their turn behind that login fail at once, as it did, instead
+of waiting TIMEOUT each in turn.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import time
 import weakref
 
 import asyncssh
@@ -27,15 +32,30 @@ logging.getLogger("asyncssh").setLevel(logging.WARNING)
 TIMEOUT = 60.0
 # How many connections NetGPT keeps open to one device at once. The rest wait their turn.
 SESSIONS_PER_DEVICE = 2
+# Seconds after a host didn't answer a login before NetGPT tries it again.
+UNANSWERED_FOR = 30.0
 
 # A semaphore belongs to the event loop it was first used in, so each loop keeps its own.
 _gates: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Semaphore]] = weakref.WeakKeyDictionary()
+# When each host last didn't answer a login, and what NetGPT said of it, in each event loop.
+_unanswered: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, tuple[float, str]]] = weakref.WeakKeyDictionary()
 
 
 def gate(host: str) -> asyncio.Semaphore:
     """The semaphore that limits NetGPT's connections to one host, in the running event loop."""
     gates = _gates.setdefault(asyncio.get_running_loop(), {})
     return gates.setdefault(host, asyncio.Semaphore(SESSIONS_PER_DEVICE))
+
+
+def unanswered() -> dict[str, tuple[float, str]]:
+    """The hosts that didn't answer a login, in the running event loop: when, and what NetGPT said of it."""
+    return _unanswered.setdefault(asyncio.get_running_loop(), {})
+
+
+def recently_unanswered(host: str) -> str | None:
+    """What NetGPT said of the host's last login, if it didn't answer one within the last UNANSWERED_FOR seconds."""
+    failed = unanswered().get(host)
+    return failed[1] if failed is not None and time.monotonic() - failed[0] < UNANSWERED_FOR else None
 
 
 class SshLogin:
@@ -73,6 +93,9 @@ class SshLogin:
         await place.acquire()
         self._place = place
         try:
+            # Checked once this login's turn comes, so the logins that waited behind one that got no answer fail as it did.
+            if (said := recently_unanswered(device.host)) is not None:
+                raise PlatformError(said)
             # No ~/.ssh/config and no agent: the inventory says how to log in, and nothing else does.
             self._connection = await asyncio.wait_for(
                 asyncssh.connect(
@@ -85,6 +108,16 @@ class SshLogin:
                 ),
                 TIMEOUT,
             )
+            unanswered().pop(device.host, None)
+        except TimeoutError:
+            # Before OSError, which it is a kind of. Python's TimeoutError has no message of its own.
+            await self.close()
+            said = (
+                f"{device.name}: {device.host} didn't answer an SSH login within {TIMEOUT:g} seconds; "
+                f"NetGPT waits {UNANSWERED_FOR:g} seconds before trying it again."
+            )
+            unanswered()[device.host] = (time.monotonic(), said)
+            raise PlatformError(said) from None
         except asyncssh.PermissionDenied:
             await self.close()
             raise PlatformError(f"{device.name}: the device refused the SSH login for {credentials.username}.") from None
@@ -92,7 +125,7 @@ class SshLogin:
             await self.close()
             where = known_hosts or "~/.ssh/known_hosts"
             raise PlatformError(f"{device.name}: its SSH host key isn't the one in {where}, so NetGPT won't log in.") from None
-        except (OSError, asyncssh.Error, TimeoutError) as error:
+        except (OSError, asyncssh.Error) as error:
             await self.close()
             raise PlatformError(f"{device.name}: {type(error).__name__}: {error}") from error
         except BaseException:

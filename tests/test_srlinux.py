@@ -6,6 +6,7 @@ parsers are checked against real device output rather than against assumptions.
 
 from __future__ import annotations
 
+import httpx
 import pytest
 
 from netgpt.inventory import Credentials, Device
@@ -206,3 +207,15 @@ async def test_ping_validates_before_sending(destination: str, count: int, netwo
         with pytest.raises(PlatformError):
             await platform.ping(destination, count, network_instance)
     assert requests == []
+
+
+@pytest.mark.anyio
+async def test_a_device_that_doesn_t_answer_says_how_long_netgpt_waited() -> None:
+    def no_answer(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectTimeout("", request=request)  # httpx's timeouts often have no message.
+
+    device = Device(name="leaf1", host="172.20.20.21", platform="nokia_srlinux", credentials="lab")
+    credentials = Credentials(username="admin", password_env="NETGPT_TEST_PASSWORD")
+    async with SRLinuxPlatform(device, credentials, transport=httpx.MockTransport(no_answer)) as platform:
+        with pytest.raises(PlatformError, match="^leaf1: no JSON-RPC answer from 172.20.20.21 within 30 seconds.$"):
+            await platform.lldp_neighbors()

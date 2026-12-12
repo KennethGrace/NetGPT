@@ -31,6 +31,8 @@ from netgpt.primitives import (
     Route,
 )
 
+# Seconds to wait for a JSON-RPC answer.
+REQUEST_TIMEOUT = 30.0
 NETWORK_INSTANCE_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 PING_COUNTS = re.compile(r"(\d+) packets transmitted, (\d+) received")
 PING_RTT = re.compile(r"rtt min/avg/max/mdev = [\d.]+/([\d.]+)/")
@@ -196,7 +198,7 @@ class SRLinuxPlatform(Platform):
             base_url=f"https://{device.host}",
             auth=(credentials.username, credentials.password()),
             verify=verify,
-            timeout=30.0,
+            timeout=REQUEST_TIMEOUT,
             transport=transport,
         )
         self._request_id = 0
@@ -213,6 +215,10 @@ class SRLinuxPlatform(Platform):
             response.raise_for_status()
         except httpx.HTTPStatusError as error:
             raise PlatformError(f"{self.device.name}: HTTP {error.response.status_code} from JSON-RPC") from error
+        except httpx.TimeoutException as error:
+            # Its message is often empty.
+            said = f"no JSON-RPC answer from {self.device.host} within {REQUEST_TIMEOUT:g} seconds."
+            raise PlatformError(f"{self.device.name}: {said}") from error
         except httpx.HTTPError as error:
             raise PlatformError(f"{self.device.name}: {type(error).__name__}: {error}") from error
         body = response.json()

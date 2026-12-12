@@ -242,6 +242,39 @@ async def test_a_command_the_role_refuses_fails_with_what_nx_os_said() -> None:
         await platform.show("show running-config")
 
 
+# show feature, as NX-OS 7.0(3)I7(1) prints it: a feature with several instances is listed once for each.
+FEATURES = """Feature Name          Instance  State
+--------------------  --------  --------
+bgp                    1          disabled
+lldp                   1          {lldp}
+ospf                   1          disabled
+ospf                   2          {ospf}
+"""
+
+
+async def test_a_feature_nx_os_has_disabled_is_told_apart_from_a_command_it_lacks() -> None:
+    # NX-OS has no commands for a feature until it is enabled, so they fail as syntax errors.
+    platform, session = nxos(CORE, Scripted({"show feature": FEATURES.format(lldp="disabled", ospf="disabled")}))
+    with pytest.raises(PlatformError, match=r"^core1.example.net: LLDP isn't running \(feature lldp is disabled\), so"):
+        await platform.lldp_neighbors()
+    # A switch that runs no OSPF has no OSPF neighbors or interfaces, as every other platform answers.
+    assert await platform.ospf_neighbors() == []
+    assert await platform.ospf_interfaces() == []
+    assert session.asked.count("show feature") == 1
+
+
+async def test_a_syntax_error_from_an_enabled_feature_is_still_the_command_s_own() -> None:
+    platform, _ = nxos(CORE, Scripted({"show feature": FEATURES.format(lldp="enabled", ospf="enabled(not-running)")}))
+    with pytest.raises(PlatformError, match=r"Syntax error while parsing 'show lldp neighbors detail \| json'$"):
+        await platform.lldp_neighbors()
+    with pytest.raises(PlatformError, match="Syntax error while parsing 'show ip ospf neighbors detail vrf all"):
+        await platform.ospf_neighbors()
+    # When show feature can't be read either, the command's own error says the most.
+    platform, _ = nxos(CORE, Scripted({}))
+    with pytest.raises(PlatformError, match=r"Syntax error while parsing 'show lldp neighbors detail \| json'$"):
+        await platform.lldp_neighbors()
+
+
 @pytest.mark.parametrize(
     "command",
     ["show ip route vrf all | json", "show interface brief | include up | count", "sh lldp neighbors", "show run | section ospf"],
@@ -328,3 +361,18 @@ async def test_a_command_that_never_finishes_is_run_once_more_on_a_new_login(mon
     login.connection_ = Stalls([])
     assert (await commands.run("show hostname | json")).status == 0
     assert (len(login.connection_.ran), login.closed) == (2, 1)
+
+
+async def test_a_command_that_never_finishes_twice_fails_saying_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Stalls(FlakyConnection):
+        async def run(self, command: str, check: bool) -> SimpleNamespace:
+            self.ran.append(command)
+            await asyncio.sleep(10)
+            return await super().run(command, check)
+
+    monkeypatch.setattr("netgpt.platforms.nxos.COMMAND_TIMEOUT", 0.05)
+    commands, login = flaky([])
+    login.connection_ = Stalls([])
+    with pytest.raises(PlatformError, match=r"^core1: 'show hostname \| json' didn't finish within 0.05 seconds, twice$"):
+        await commands.run("show hostname | json")
+    assert (len(login.connection_.ran), login.closed) == (2, 2)

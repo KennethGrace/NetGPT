@@ -25,7 +25,7 @@ import asyncssh
 
 from netgpt.guard import CISCO_NXOS
 from netgpt.inventory import Credentials, Device
-from netgpt.platforms.base import Platform, PlatformError
+from netgpt.platforms.base import Platform, PlatformError, lldp_off
 from netgpt.platforms.ssh import SshLogin
 from netgpt.primitives import (
     ArpEntry,
@@ -110,7 +110,13 @@ class ExecOverSsh:
                 # that usually takes a second. Log in again, once: a show command is safe to run twice.
                 await self.close()
                 if attempt == 2:
-                    raise PlatformError(f"{self._device.name}: {type(error).__name__}: {error}") from error
+                    # Python's TimeoutError has no message of its own.
+                    said = (
+                        f"'{command}' didn't finish within {COMMAND_TIMEOUT:g} seconds, twice"
+                        if isinstance(error, TimeoutError)
+                        else f"{type(error).__name__}: {error}"
+                    )
+                    raise PlatformError(f"{self._device.name}: {said}") from error
             except (OSError, asyncssh.Error) as error:
                 await self.close()
                 raise PlatformError(f"{self._device.name}: {type(error).__name__}: {error}") from error
@@ -233,6 +239,8 @@ class NxosPlatform(Platform):
         """The session is only for tests, which replay recorded replies through it."""
         super().__init__(device, credentials)
         self._session = session or ExecOverSsh(device, credentials)
+        # Each feature show feature lists, and whether it is enabled, once asked.
+        self._features: dict[str, bool] | None = None
 
     async def close(self) -> None:
         await self._session.close()
@@ -244,6 +252,27 @@ class NxosPlatform(Platform):
             said = " ".join(line.strip() for line in reply.output.splitlines() if line.strip() not in ("", "Cmd exec error."))
             raise PlatformError(f"{self.device.name}: {said or f'the command failed with exit status {reply.status}'}")
         return reply.output
+
+    async def _disabled(self, feature: str, error: PlatformError) -> bool:
+        """
+        Whether a command failed because its feature is disabled. NX-OS has no commands for a
+        feature until it is enabled, so they fail as syntax errors; show feature tells that
+        apart from a command this release doesn't have.
+        """
+        if "Syntax error" not in str(error):
+            return False
+        if self._features is None:
+            try:
+                listed = await self._cli("show feature")
+            except PlatformError:
+                return False  # Then the command's own error says the most.
+            features: dict[str, bool] = {}
+            # Feature name, instance, state: a feature with several instances (ospf) is enabled if any is.
+            for line in listed.splitlines():
+                if len(columns := line.split()) >= 3 and columns[1].isdigit():
+                    features[columns[0]] = features.get(columns[0], False) or columns[2].startswith("enabled")
+            self._features = features
+        return self._features.get(feature) is False
 
     async def _query(self, command: str) -> dict[str, Any]:
         """
@@ -272,7 +301,12 @@ class NxosPlatform(Platform):
         return await self._cli(command)
 
     async def lldp_neighbors(self) -> list[LldpNeighbor]:
-        reply = await self._query("show lldp neighbors detail")
+        try:
+            reply = await self._query("show lldp neighbors detail")
+        except PlatformError as error:
+            if await self._disabled("lldp", error):
+                raise lldp_off(self.device.name, "feature lldp is disabled") from error
+            raise
         return [
             LldpNeighbor(
                 device=self.device.name,
@@ -456,9 +490,15 @@ class NxosPlatform(Platform):
         return found
 
     async def ospf_interfaces(self) -> list[OspfInterface]:
-        interfaces, processes = await asyncio.gather(
-            self._query("show ip ospf interface vrf all"), self._query("show ip ospf vrf all")
-        )
+        try:
+            interfaces, processes = await asyncio.gather(
+                self._query("show ip ospf interface vrf all"), self._query("show ip ospf vrf all")
+            )
+        except PlatformError as error:
+            # A switch that runs no OSPF has no OSPF interfaces, as every other platform answers.
+            if await self._disabled("ospf", error):
+                return []
+            raise
         router_ids: dict[tuple[str | None, str | None], str | None] = {}
         areas: dict[tuple[str | None, str | None, str | None], dict[str, Any]] = {}
         for context in rows(processes, "TABLE_ctx", "ROW_ctx"):
@@ -501,7 +541,12 @@ class NxosPlatform(Platform):
         return found
 
     async def ospf_neighbors(self) -> list[OspfNeighbor]:
-        reply = await self._query("show ip ospf neighbors detail vrf all")
+        try:
+            reply = await self._query("show ip ospf neighbors detail vrf all")
+        except PlatformError as error:
+            if await self._disabled("ospf", error):
+                return []
+            raise
         found = []
         for context in rows(reply, "TABLE_ctx", "ROW_ctx"):
             for row in rows(context, "TABLE_nbr", "ROW_nbr"):

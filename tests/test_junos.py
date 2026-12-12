@@ -9,6 +9,7 @@ after it came up.
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -16,7 +17,7 @@ import pytest
 from netgpt.guard import JUNIPER_JUNOS, GuardError
 from netgpt.inventory import Credentials, Device, Inventory, InventoryError
 from netgpt.platforms.base import PlatformError
-from netgpt.platforms.junos import CLI_HINT, JunosPlatform
+from netgpt.platforms.junos import CLI_HINT, JunosPlatform, NetconfOverSsh
 
 from fakes import JUNOS_FIXTURES, NetconfReplay
 
@@ -206,6 +207,68 @@ async def test_an_rpc_error_fails_the_query_but_a_warning_does_not() -> None:
     platform, _ = junos("core", Scripted(reply.format(severity="error")))
     with pytest.raises(PlatformError, match="core: License key missing"):
         await platform.bgp_sessions()
+
+
+# How Junos Evolved (26.2, a PTX router) answers a query whose daemon nothing configured has started.
+NOT_RUNNING = """<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"><rpc-error>
+<error-type>protocol</error-type><error-tag>operation-failed</error-tag><error-severity>error</error-severity>
+<error-message>
+the {subsystem} subsystem is not running
+</error-message>
+</rpc-error></rpc-reply>"""
+
+
+async def test_lldp_that_junos_evolved_isn_t_running_is_said_in_plain_words() -> None:
+    platform, _ = junos("edge", Scripted(NOT_RUNNING.format(subsystem="l2cpd-service")))
+    with pytest.raises(PlatformError, match=r"^edge: LLDP isn't running \(Junos says its l2cpd-service"):
+        await platform.lldp_neighbors()
+
+
+async def test_a_junos_evolved_router_that_bridges_nothing_has_an_empty_mac_table() -> None:
+    platform, _ = junos("edge", Scripted(NOT_RUNNING.format(subsystem="l2-learning")))
+    assert await platform.mac_table() == []
+    # Another subsystem's absence is still the query's failure.
+    platform, _ = junos("edge", Scripted(NOT_RUNNING.format(subsystem="l2cpd-service")))
+    with pytest.raises(PlatformError, match="edge: the l2cpd-service subsystem is not running"):
+        await platform.mac_table()
+
+
+class Quiet:
+    """Stands in for SshLogin and its NETCONF channel: says hello or not, then never answers."""
+
+    def __init__(self, hello: bool) -> None:
+        self.hello = hello
+
+    async def connection(self) -> Quiet:
+        return self
+
+    async def open_session(self, subsystem: str, encoding: str) -> tuple[Quiet, Quiet, None]:
+        return self, self, None
+
+    def write(self, data: str) -> None:
+        pass
+
+    async def readuntil(self, separator: str) -> str:
+        if self.hello:
+            self.hello = False
+            return f"<hello/>{separator}"
+        await asyncio.sleep(10)
+        return separator
+
+    async def close(self) -> None:
+        pass
+
+
+async def test_a_netconf_session_that_goes_quiet_says_what_it_waited_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("netgpt.platforms.junos.TIMEOUT", 0.05)
+    session = NetconfOverSsh(Device(name="core", host="192.0.2.1", platform="juniper_junos", credentials="lab"),
+                             Credentials(username="netgpt", password_env="UNUSED"))
+    session._login = Quiet(hello=False)  # type: ignore[assignment]
+    with pytest.raises(PlatformError, match="^core: logged in, but NETCONF sent no hello within 0.05 seconds.$"):
+        await session.rpc("<get-software-information/>")
+    session._login = Quiet(hello=True)  # type: ignore[assignment]
+    with pytest.raises(PlatformError, match="^core: no NETCONF reply within 0.05 seconds.$"):
+        await session.rpc("<get-software-information/>")
 
 
 @pytest.mark.parametrize(

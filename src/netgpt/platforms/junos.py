@@ -20,7 +20,7 @@ import asyncssh
 
 from netgpt.guard import JUNIPER_JUNOS
 from netgpt.inventory import Credentials, Device
-from netgpt.platforms.base import Platform, PlatformError
+from netgpt.platforms.base import Platform, PlatformError, lldp_off
 from netgpt.platforms.ssh import TIMEOUT, SshLogin
 from netgpt.primitives import (
     ArpEntry,
@@ -58,6 +58,9 @@ UNCONFIGURED_UNIT = ".16386"
 # What Junos's next-hop types do with a packet; any other type forwards it.
 NEXT_HOP_ACTIONS = {"local": "receive", "receive": "receive", "multirecv": "receive", "reject": "drop", "discard": "drop"}
 
+# How Junos Evolved fails a query whose daemon it hasn't started, since nothing configured needs it.
+NOT_RUNNING = "the {subsystem} subsystem is not running"
+
 # Added to the error when Junos can't parse a command. Models reach for Cisco's commands; working examples
 # and the typed tools stop the guessing.
 CLI_HINT = (
@@ -94,7 +97,12 @@ class NetconfOverSsh:
             self._writer, self._reader, _ = await connection.open_session(subsystem="netconf", encoding="utf-8")
             self._writer.write(HELLO + END_OF_MESSAGE)
             await asyncio.wait_for(self._reader.readuntil(END_OF_MESSAGE), TIMEOUT)
-        except (OSError, asyncssh.Error, asyncio.IncompleteReadError, TimeoutError) as error:
+        except TimeoutError:
+            # Before OSError, which it is a kind of. Python's TimeoutError has no message of its own.
+            await self.close()
+            said = f"logged in, but NETCONF sent no hello within {TIMEOUT:g} seconds."
+            raise PlatformError(f"{self._device.name}: {said}") from None
+        except (OSError, asyncssh.Error, asyncio.IncompleteReadError) as error:
             await self.close()
             raise PlatformError(f"{self._device.name}: {type(error).__name__}: {error}") from error
 
@@ -107,8 +115,11 @@ class NetconfOverSsh:
             try:
                 self._writer.write(f'<rpc message-id="{self._message_id}">{body}</rpc>{END_OF_MESSAGE}')
                 reply = await asyncio.wait_for(self._reader.readuntil(END_OF_MESSAGE), TIMEOUT)
-            except (OSError, asyncssh.Error, asyncio.IncompleteReadError, TimeoutError) as error:
-                # A reply cut off partway leaves the session out of step, so the next RPC starts a new one.
+            except TimeoutError:
+                # A reply that never came, or came partway, leaves the session out of step, so the next RPC starts a new one.
+                await self.close()
+                raise PlatformError(f"{self._device.name}: no NETCONF reply within {TIMEOUT:g} seconds.") from None
+            except (OSError, asyncssh.Error, asyncio.IncompleteReadError) as error:
                 await self.close()
                 raise PlatformError(f"{self._device.name}: {type(error).__name__}: {error}") from error
             return reply[: -len(END_OF_MESSAGE)]
@@ -288,7 +299,13 @@ class JunosPlatform(Platform):
 
     async def lldp_neighbors(self) -> list[LldpNeighbor]:
         # The summary names each neighbor's system but not its port, which only each port's detail gives.
-        summary = await self._rpc("<get-lldp-neighbors-information/>")
+        try:
+            summary = await self._rpc("<get-lldp-neighbors-information/>")
+        except PlatformError as error:
+            # Junos Evolved runs LLDP's daemon only where LLDP is configured, and says so in its own words.
+            if NOT_RUNNING.format(subsystem="l2cpd-service") in str(error):
+                raise lldp_off(self.device.name, "Junos says its l2cpd-service subsystem is not running") from error
+            raise
         ports = dict.fromkeys(
             port
             for neighbor in summary.iter("lldp-neighbor-information")
@@ -404,7 +421,14 @@ class JunosPlatform(Platform):
         return found
 
     async def mac_table(self) -> list[MacEntry]:
-        reply = await self._rpc("<get-ethernet-switching-table-information/>")
+        try:
+            reply = await self._rpc("<get-ethernet-switching-table-information/>")
+        except PlatformError as error:
+            # Junos Evolved runs MAC learning only where something bridges. A router that bridges nothing has no MAC
+            # entries, as every other platform's routers answer.
+            if NOT_RUNNING.format(subsystem="l2-learning") in str(error):
+                return []
+            raise
         found = []
         for vlan in reply.iter("l2ng-l2ald-mac-entry-vlan"):
             instance = text_of(vlan, "l2ng-l2-mac-routing-instance") or "default-switch"
