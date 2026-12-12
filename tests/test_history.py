@@ -7,10 +7,12 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+import pytest
 from pydantic import BaseModel
 
 from netgpt.history import (
-    Changes, HistoryGap, Snapshot, ago, change_lines, changes_in, clock, describe_changes, differences, digest, stable,
+    Changes, HistoryGap, MomentError, Snapshot, ago, change_lines, changes_in, clock, describe_changes, differences, digest,
+    moment, stable,
 )
 from netgpt.primitives import Interface, LldpNeighbor, NextHop, OspfInterface, OspfNeighbor, Route
 
@@ -236,3 +238,23 @@ def test_the_changes_tool_says_when_the_history_begins_and_when_nothing_changed(
         "hq-core, ops-core couldn't be read from 11:55:00 to 11:56:00 UTC (hq-core: connection refused), so a change "
         "then shows as one after it.",
     ]
+
+
+def test_a_moment_is_read_as_people_and_models_write_it() -> None:
+    now = 1_798_804_800.0 + 3600  # 2027-01-01 13:00:00 UTC
+    assert (moment(None, now), moment(" ", now), moment("now", now)) == (None, None, None)
+    assert [moment(said, now) for said in ("15 minutes ago", "90s", "2 hours ago", "1 day ago")] == [
+        now - 900, now - 90, now - 7200, now - 86400
+    ]
+    # A time on UTC's clock, as the changes give it, is today's.
+    assert (moment("12:30:15", now), moment("12:30 UTC", now)) == (now - 1785, now - 1800)
+    # Unless it is later today than now: then it is yesterday's.
+    assert moment("23:00", now) == now - 14 * 3600
+    assert {moment(said, now) for said in ("2027-01-01 12:00:00", "2027-01-01T12:00:00Z", "2027-01-01T13:00:00+01:00")} == {
+        now - 3600
+    }
+    for unreadable in ("15", "yesterday", "25:00"):
+        with pytest.raises(MomentError, match="Say how long ago"):
+            moment(unreadable, now)
+    with pytest.raises(MomentError, match="still to come: it is 2027-01-01 13:00:00 UTC now"):
+        moment("2027-01-02 00:00:00", now)

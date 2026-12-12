@@ -10,7 +10,9 @@ Each route reads through the engine, and devices' answers are shared: one is
 reused for up to max_age seconds, requests that arrive together wait for one read,
 and the Age header says how old the oldest answer behind a response is. A request
 with Cache-Control: no-cache reads every device again. The MCP tools always read
-live.
+live. Where the engine keeps the tables' history, the tables, topology, path, and
+view take at, a moment (15 minutes ago, or a time on UTC's clock), and answer as
+the network was then.
 
 Every request needs a login (netgpt.auth): the token, or an access token from the
 engine's issuer, as a bearer token (Authorization: Bearer ...) from a program, or
@@ -83,6 +85,8 @@ class TopologyQuery(Query):
     plane: PlaneChoice = "data"
     layer: Layer = "l2"
     network_instance: str = "default"
+    # A moment to answer for, as the network was then (Engine.at): how long ago, or a time on UTC's clock.
+    at: str | None = None
 
 
 class FocusedQuery(TopologyQuery):
@@ -93,6 +97,7 @@ class PathQuery(Query):
     source: str
     destination: str
     network_instance: str = "default"
+    at: str | None = None
 
 
 class ViewQuery(TopologyQuery):
@@ -111,6 +116,7 @@ class ViewQuery(TopologyQuery):
 
 class TableQuery(Query):
     device: list[str] = Field(default_factory=list)
+    at: str | None = None
 
 
 # Each table's filters (netgpt.filters), given once for each value: ?mac=0200.c0ff&mac=ee01.
@@ -311,16 +317,16 @@ def build_api(engine: Engine, access: str | Access, shared: SharedReads | None =
 
     async def topology(request: Request, engine: Engine) -> BaseModel:
         asked = parse(FocusedQuery, request)
-        return await engine.topology(asked.plane, asked.layer, asked.network_instance, asked.focus or None)
+        return await engine.at(asked.at).topology(asked.plane, asked.layer, asked.network_instance, asked.focus or None)
 
     async def path(request: Request, engine: Engine) -> BaseModel:
         asked = parse(PathQuery, request)
-        return await engine.forwarding_path(asked.source, asked.destination, asked.network_instance)
+        return await engine.at(asked.at).forwarding_path(asked.source, asked.destination, asked.network_instance)
 
     async def view(request: Request, engine: Engine) -> BaseModel:
         asked = parse(ViewQuery, request)
         ends = (asked.source, asked.destination) if asked.source and asked.destination else None
-        return await engine.view(
+        return await engine.at(asked.at).view(
             asked.title, asked.focus, asked.highlight, None, asked.plane, asked.layer, asked.network_instance, ends
         )
 
@@ -331,7 +337,7 @@ def build_api(engine: Engine, access: str | Access, shared: SharedReads | None =
         asked = parse(TABLE_QUERIES.get(name, TableQuery), request)
         # A filter not given is an empty list here, and None to the engine: every row.
         given = {key: (value or None) if isinstance(value, list) else value for key, value in asked.model_dump().items()}
-        return await getattr(engine, name)(given.pop("device"), **given)
+        return await getattr(engine.at(given.pop("at")), name)(given.pop("device"), **given)
 
     async def traffic(request: Request, engine: Engine) -> BaseModel:
         asked = parse(TrafficQuery, request)

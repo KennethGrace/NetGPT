@@ -306,7 +306,8 @@ function viewCard(view) {
   const card = node("button", "view-card");
   card.type = "button";
   const words = node("span", "words");
-  words.append(node("span", "eyebrow", `${LAYERS[view.layer] || view.layer} · the model's view`), node("strong", "", view.title));
+  const eyebrow = [LAYERS[view.layer] || view.layer, "the model's view", netmap.past(view)].filter(Boolean).join(" · ");
+  words.append(node("span", "eyebrow", eyebrow), node("strong", "", view.title));
   card.append(netmap.thumbnail(view), words);
   card.addEventListener("click", () => {
     showView(view, card);

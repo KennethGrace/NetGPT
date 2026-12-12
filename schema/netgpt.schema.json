@@ -1370,7 +1370,7 @@
           "type": "array"
         },
         "changes": {
-          "description": "What changed in these rows over the last 15 minutes, oldest first, as NetGPT found reading the table every poll: each row that came, went, or changed, and when, in a sentence. Empty when nothing did, or when NetGPT keeps no history.",
+          "description": "What changed in these rows over the 15 minutes before the answer's moment (now, unless it was asked for as it was at another), oldest first, as NetGPT found reading the table every poll: each row that came, went, or changed, and when, in a sentence. Empty when nothing did, or when NetGPT keeps no history.",
           "items": {
             "type": "string"
           },
@@ -2111,6 +2111,18 @@
             "$ref": "#/$defs/DeviceError"
           },
           "type": "array"
+        },
+        "at": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The moment the view shows the network as it was, in seconds since the epoch, from NetGPT's history of its tables: with no hosts, since ARP and MAC tables aren't kept. null for the network now."
         }
       },
       "required": [
@@ -2124,7 +2136,8 @@
         "notes",
         "path",
         "trouble",
-        "errors"
+        "errors",
+        "at"
       ],
       "title": "View",
       "type": "object"

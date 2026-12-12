@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import inspect
 import logging
 import os
 import re
@@ -24,13 +25,14 @@ from collections import Counter
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, TypeVar
 
 from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel, BeforeValidator, Field
+from pydantic.json_schema import SkipJsonSchema
 
 from netgpt import __version__, roles
 from netgpt.engine import MAX_SHOW_CHARACTERS, Engine, RequestError
@@ -92,6 +94,8 @@ NetGPT reads the devices' tables every {interval:g} seconds too, and keeps what 
 lldp_neighbors, interfaces, routes, bgp_sessions, ospf_neighbors, and ospf_interfaces say under changes what
 changed in the rows asked for over the last {recent}: a neighbor that went (and so isn't listed), a route
 that moved, a setting that changed, and when. changes says the same over any window, back as far as {reach}.
+{takes_at} also take at: a moment, such as 15 minutes ago or 23:38:20
+(UTC's clock, as changes gives it), to answer as the network was then, to compare with now.
 """
 
 DISPLAY_INSTRUCTIONS = """\
@@ -203,6 +207,45 @@ Macs = Annotated[
 Minutes = Annotated[float, Field(description="How far back to look, in minutes: 60 is an hour, 1440 a day, 10080 a week.")]
 
 
+def as_moment(value: object) -> object:
+    """A number given for a moment, as text, for the engine to read or refuse with what it takes."""
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        return str(value)
+    return value
+
+
+MOMENT = "how long ago (15 minutes ago), or a time on UTC's clock as changes gives it (23:38:20, or 2026-12-11 23:38:20)"
+At = Annotated[
+    str | None,
+    BeforeValidator(as_moment),
+    Field(description=f"To see the table as it was at a moment, from the history NetGPT keeps: {MOMENT}. Each device's "
+          "rows are as NetGPT last read them then. Leave it out for now."),
+]
+GraphAt = Annotated[
+    str | None,
+    BeforeValidator(as_moment),
+    Field(description=f"To see it as it was at a moment, from the tables as NetGPT last read them then: {MOMENT}. ARP and "
+          "MAC tables aren't kept, so hosts aren't known then. Leave it out for now."),
+]
+# For the tables NetGPT keeps no history of (ARP and MAC): not offered, but refused if sent, since the SDK would
+# otherwise drop it and answer for now as if for then.
+UnkeptAt = Annotated[SkipJsonSchema[str | None], BeforeValidator(as_moment)]
+
+ToolFunction = TypeVar("ToolFunction", bound=Callable[..., Any])
+
+
+def without_at(tool: ToolFunction) -> ToolFunction:
+    """
+    A tool without its at parameter, for a server whose engine keeps no history of the tables: the model isn't shown a
+    parameter it could only be refused for. The SDK reads a tool's parameters from its signature.
+    """
+    signature = inspect.signature(tool, eval_str=True)
+    tool.__signature__ = signature.replace(  # type: ignore[attr-defined]
+        parameters=[parameter for parameter in signature.parameters.values() if parameter.name != "at"]
+    )
+    return tool
+
+
 ChartPorts = Annotated[
     list[str],
     BeforeValidator(as_names),
@@ -300,7 +343,9 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
         + (STATISTICS_INSTRUCTIONS.format(interval=statistics.interval, reach=duration(statistics.reach)) if statistics else "")
         + (
             HISTORY_INSTRUCTIONS.format(
-                interval=statistics.interval, recent=duration(RECENT_CHANGES), reach=duration(statistics.store.history_reach)
+                interval=statistics.interval, recent=duration(RECENT_CHANGES), reach=duration(statistics.store.history_reach),
+                takes_at="Those six tables, topology, forwarding_path, and display" if display
+                else "Those six tables, topology, and forwarding_path",
             )
             if statistics is not None and statistics.history
             else ""
@@ -341,6 +386,10 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
         name="netgpt", version=__version__, instructions=instructions, lifespan=polling, middleware=[asking]
     )
 
+    def as_was(tool: ToolFunction) -> ToolFunction:
+        """A tool that answers for a moment (at) where the engine keeps the tables' history, and for now alone elsewhere."""
+        return tool if statistics is not None and statistics.history else without_at(tool)
+
     @server.tool(annotations=READ_ONLY)
     def list_devices() -> list[DeviceInfo]:
         """List the devices NetGPT can query, with their platform, address, and role."""
@@ -362,19 +411,21 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
             )
 
     @server.tool(annotations=READ_ONLY)
-    async def lldp_neighbors(devices: DeviceNames = None, interface: Ports = None) -> TableAnswer[LldpNeighbor]:
+    @as_was
+    async def lldp_neighbors(devices: DeviceNames = None, interface: Ports = None, at: At = None) -> TableAnswer[LldpNeighbor]:
         """
         Return every device's LLDP adjacencies: which interface is cabled to which remote system and port.
         One call covers every device; name devices only to leave the others out.
         """
         with answered():
-            found = await engine.lldp_neighbors(devices, interface)
+            found = await engine.at(at).lldp_neighbors(devices, interface)
             return fitted(found, limit(), lambda: (
                 f"It holds {len(found.items):,} LLDP neighbors: {by_device(found.items)}. "
                 "Ask again for less, with interface or fewer devices."
             ))
 
     @server.tool(annotations=READ_ONLY)
+    @as_was
     async def interfaces(
         devices: DeviceNames = None,
         interface: Ports = None,
@@ -384,6 +435,7 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
             Field(description="Only the interfaces on these: an address (the interface whose network holds it, "
                   "such as a host's gateway) or a network (192.0.2.0/24)."),
         ] = None,
+        at: At = None,
     ) -> TableAnswer[Interface]:
         """
         Return each device's logical interfaces: the network instance (VRF or bridge) each is in,
@@ -393,7 +445,7 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
         One call covers every device; name devices only to leave the others out.
         """
         with answered():
-            found = await engine.interfaces(devices, interface, address)
+            found = await engine.at(at).interfaces(devices, interface, address)
             return fitted(found, limit(), lambda: (
                 f"It holds {len(found.items):,} interfaces: {by_device(found.items)}; by network instance, "
                 f"{tally(item.network_instance for item in found.items)}. Ask again for less, with interface (a name or "
@@ -410,6 +462,7 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
             Field(description="Only entries in these VLANs, on platforms that keep a MAC table per VLAN."),
         ] = None,
         interface: Ports = None,
+        at: UnkeptAt = None,
     ) -> Collection[MacEntry]:
         """
         Return every device's layer 2 forwarding (MAC table) entries, per network instance: which port each MAC
@@ -427,7 +480,7 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
             )
 
         with answered():
-            found = await engine.mac_table(devices, mac, vlan, interface)
+            found = await engine.at(at).mac_table(devices, mac, vlan, interface)
             return fitted(found, limit(), summary)
 
     @server.tool(annotations=READ_ONLY)
@@ -440,13 +493,14 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
         ] = None,
         mac: Macs = None,
         interface: Ports = None,
+        at: UnkeptAt = None,
     ) -> Collection[ArpEntry]:
         """
         Return every device's ARP bindings of IPv4 addresses to MAC addresses, and the interface each was heard on.
         One call covers every device; name devices only to leave the others out.
         """
         with answered():
-            found = await engine.arp_table(devices, address, mac, interface)
+            found = await engine.at(at).arp_table(devices, address, mac, interface)
             return fitted(found, limit(), lambda: (
                 f"It holds {len(found.items):,} ARP entries: {by_device(found.items)}; by interface, "
                 f"{tally(item.interface for item in found.items)}. Ask again for less, with address (an address or a "
@@ -454,6 +508,7 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
             ))
 
     @server.tool(annotations=READ_ONLY)
+    @as_was
     async def routes(
         devices: DeviceNames = None,
         network_instance: str = "default",
@@ -469,6 +524,7 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
             Field(description="Only routes from these protocols, as the device names them or by their start: ospf, "
                   "bgp, static, direct, local."),
         ] = None,
+        at: At = None,
     ) -> TableAnswer[Route]:
         """
         Return every device's routes in one network instance (VRF): IPv4, and IPv6 where the platform reads it.
@@ -476,7 +532,7 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
         One call covers every device; name devices only to leave the others out.
         """
         with answered():
-            found = await engine.routes(devices, network_instance, destination, protocol)
+            found = await engine.at(at).routes(devices, network_instance, destination, protocol)
             return fitted(found, limit(), lambda: (
                 f"It holds {len(found.items):,} routes in {network_instance}: {by_device(found.items)}; by protocol, "
                 f"{tally(item.protocol for item in found.items)}. Ask again for less, with destination (an address or a "
@@ -484,33 +540,38 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
             ))
 
     @server.tool(annotations=READ_ONLY)
-    async def bgp_sessions(devices: DeviceNames = None) -> TableAnswer[BgpSession]:
+    @as_was
+    async def bgp_sessions(devices: DeviceNames = None, at: At = None) -> TableAnswer[BgpSession]:
         """
         Return every device's BGP sessions, in every network instance: the peer's address and AS, the local
         address and AS the session uses, its state, the last error, the address families it carries, and
         how many prefixes it received. Only an Established session exchanges routes; Active means it is
         trying to connect and failing. One call covers every device; name devices only to leave the others out.
         """
-        found = await engine.bgp_sessions(devices)
+        with answered():
+            found = await engine.at(at).bgp_sessions(devices)
         return fitted(found, limit(), lambda: (
             f"It holds {len(found.items):,} BGP sessions: {by_device(found.items)}. Ask again for fewer devices."
         ))
 
     @server.tool(annotations=READ_ONLY)
-    async def ospf_neighbors(devices: DeviceNames = None) -> TableAnswer[OspfNeighbor]:
+    @as_was
+    async def ospf_neighbors(devices: DeviceNames = None, at: At = None) -> TableAnswer[OspfNeighbor]:
         """
         Return every device's OSPF neighbors: the interface and area each is heard on, its router ID and
         address, and the adjacency's state. Only a full adjacency exchanges routes. A neighbor that should be
         there and isn't sends no hellos this router accepts: compare both ends with ospf_interfaces.
         One call covers every device; name devices only to leave the others out.
         """
-        found = await engine.ospf_neighbors(devices)
+        with answered():
+            found = await engine.at(at).ospf_neighbors(devices)
         return fitted(found, limit(), lambda: (
             f"It holds {len(found.items):,} OSPF neighbors: {by_device(found.items)}. Ask again for fewer devices."
         ))
 
     @server.tool(annotations=READ_ONLY)
-    async def ospf_interfaces(devices: DeviceNames = None, interface: Ports = None) -> OspfInterfaces:
+    @as_was
+    async def ospf_interfaces(devices: DeviceNames = None, interface: Ports = None, at: At = None) -> OspfInterfaces:
         """
         Return the interfaces each device runs OSPF on: the area and its type (normal, stub, or nssa), network
         type, cost, whether it is passive, its authentication (none, or the algorithm, such as md5, and the
@@ -524,7 +585,7 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
         One call covers every device; name devices only to leave the others out.
         """
         with answered():
-            found = await engine.ospf_interfaces(devices, interface)
+            found = await engine.at(at).ospf_interfaces(devices, interface)
             return fitted(found, limit(), lambda: (
                 f"It holds {len(found.items):,} OSPF interfaces, {sum(item.passive for item in found.items):,} of them "
                 f"passive, and {len(found.mismatches):,} mismatches: {by_device(found.items)}. Ask again for less, with "
@@ -600,6 +661,7 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
             return CallToolResult(content=[TextContent(type="text", text=told)], structured_content=found.model_dump(mode="json"))
 
     @server.tool(annotations=READ_ONLY)
+    @as_was
     async def topology(
         plane: PlaneChoice = "data",
         layer: Layer = "l2",
@@ -611,6 +673,7 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
                   "on them), or links (a--b, or device:interface). The answer is then those, every link that touches "
                   "them, and the nodes at those links' far ends, without their evidence. Leave it out for the whole graph."),
         ] = None,
+        at: GraphAt = None,
     ) -> Topology:
         """
         Return the network as a graph merged from every device's LLDP, ARP, and MAC tables and
@@ -648,11 +711,14 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
             )
 
         with answered():
-            graph = await engine.topology(plane, layer, network_instance, focus)
+            graph = await engine.at(at).topology(plane, layer, network_instance, focus)
             return fitted(graph, limit(), summary)
 
     @server.tool(annotations=READ_ONLY)
-    async def forwarding_path(source: str, destination: str, network_instance: str = "default") -> ForwardingPath:
+    @as_was
+    async def forwarding_path(
+        source: str, destination: str, network_instance: str = "default", at: GraphAt = None
+    ) -> ForwardingPath:
         """
         Work out the path packets take from a source to a destination by following each
         device's routing table: the route that matches at every hop, the interface the
@@ -662,11 +728,12 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
         Nothing is sent on the network: the path is read from the devices' state.
         """
         with answered():
-            return await engine.forwarding_path(source, destination, network_instance)
+            return await engine.at(at).forwarding_path(source, destination, network_instance)
 
     if display:
 
         @server.tool(name="display", annotations=READ_ONLY)
+        @as_was
         async def display_view(
             title: str,
             focus: Names = None,
@@ -676,6 +743,7 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
             plane: PlaneChoice = "data",
             layer: Layer = "l2",
             network_instance: str = "default",
+            at: GraphAt = None,
         ) -> Annotated[CallToolResult, View]:
             """
             Draw the network on the user's map. The whole network is always drawn: nodes in
@@ -693,7 +761,7 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
             """
             ends = (path.source, path.destination) if path is not None else None
             with answered():
-                view = await engine.view(title, focus, highlight, notes, plane, layer, network_instance, ends)
+                view = await engine.at(at).view(title, focus, highlight, notes, plane, layer, network_instance, ends)
             # The model reads a summary; the page draws the view from the structured content.
             return CallToolResult(
                 content=[TextContent(type="text", text=describe(view))],

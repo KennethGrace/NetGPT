@@ -307,7 +307,8 @@ const netmap = (() => {
     selected = null;
     stage.hidden = false;
     document.body.classList.add("map-open");
-    source.textContent = [origin, LAYER_NAMES[view.layer]].filter(Boolean).join(" · ");
+    source.textContent = [origin, LAYER_NAMES[view.layer], past(view)].filter(Boolean).join(" · ");
+    stage.classList.toggle("past", view.at != null);
     const planes = { data: "", management: " · management plane", all: " · all planes" }[view.plane];
     heading.textContent = `${view.title}${planes}`;
     stage.dataset.layer = view.layer;
@@ -824,9 +825,19 @@ const netmap = (() => {
   const clock = (milliseconds) =>
     new Date(milliseconds).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 
+  function past(view) {
+    // When a view of the network as it was shows it, on the viewer's clock, with the date unless it was today.
+    if (view.at == null) return "";
+    const then = new Date(view.at * 1000);
+    const today = then.toDateString() === new Date().toDateString();
+    const shown = today ? clock(then.getTime()) : then.toLocaleString([], { dateStyle: "medium", timeStyle: "medium", hour12: false });
+    return `as it was at ${shown}`;
+  }
+
   function retraffic() {
-    // Work out each link's two directions from the latest rates, and flag the ports that counted errors.
-    const shown = trafficShown && traffic;
+    // Work out each link's two directions from the latest rates, and flag the ports that counted errors. The rates are
+    // now's, so a view of the network as it was shows none.
+    const shown = trafficShown && traffic && current?.at == null;
     for (const link of links) {
       const { a, b } = link.data;
       link.flows = shown ? [sending(a, b), sending(b, a)] : [null, null];
@@ -983,7 +994,7 @@ const netmap = (() => {
     // The inspector's account of the traffic: a link's two directions, the errors at a
     // device's ports, or with nothing selected, how to read the lanes.
     const panel = html("div", "traffic");
-    if (!trafficShown || !polling) return panel;
+    if (!trafficShown || !polling || current?.at != null) return panel;
     if (!traffic) {
       panel.append(html("p", "hint", "Traffic: waiting for the first rates."));
       return panel;
@@ -1338,5 +1349,5 @@ const netmap = (() => {
 
   const view = () => current;
 
-  return { show, clear, focusOn, anchor, spotlight, reading, mention, shows, on, select: inspect, thumbnail, view };
+  return { show, clear, focusOn, anchor, spotlight, reading, mention, shows, on, select: inspect, thumbnail, view, past };
 })();

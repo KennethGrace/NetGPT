@@ -147,9 +147,10 @@ async def test_a_refusal_says_what_the_api_would_answer(api: httpx.AsyncClient) 
     refusals = [
         ("/tables/nope", {}, 400, "The tables are lldp_neighbors, interfaces"),
         ("/topology", {"layer": "l7"}, 400, "layer: Input should be 'l2', 'l3' or 'ospf'."),
-        ("/topology", {"layers": "l3"}, 400, "layers isn't a parameter here; the route takes plane, layer, network_instance, focus"),
+        ("/topology", {"layers": "l3"}, 400,
+         "layers isn't a parameter here; the route takes plane, layer, network_instance, at, focus"),
         ("/tables/arp_table", {"mac": "core1"}, 400, "'core1' isn't part of a MAC address."),
-        ("/tables/bgp_sessions", {"mac": "8da3"}, 400, "mac isn't a parameter here; the route takes device."),
+        ("/tables/bgp_sessions", {"mac": "8da3"}, 400, "mac isn't a parameter here; the route takes device, at."),
         ("/devices", {"device": "leaf1"}, 400, "the route takes no parameters"),
         ("/view", {"focus": "leaf9"}, 400, "'leaf9'"),
         ("/view", {"source": "198.51.100.11"}, 400, "A path needs both a source and a destination."),
@@ -307,10 +308,11 @@ async def test_a_command_needs_the_token_too(opener: Open, commands_run: list[st
     assert response.status_code == 401 and commands_run == []
 
 
-@pytest.mark.anyio
-async def test_changes_answers_with_what_changed_where_the_poller_keeps_history(
-    api: httpx.AsyncClient, inventory: Inventory, counter_reads: dict[str, int]
-) -> None:
+async def changed_api(inventory: Inventory) -> httpx.AsyncClient:
+    """
+    A client of the API on an engine whose poller read the changing platform at 1000 (00:16:40 UTC), before leaf1's
+    OSPF neighbor went and its default route moved, and at 1030, after. Its clock stays at 1030.
+    """
     ChangingPlatform.changed = False
     now = [1000.0]
     poller = Poller(inventory, platforms={"fake": ChangingPlatform}, interval=30, clock=lambda: now[0])
@@ -318,7 +320,14 @@ async def test_changes_answers_with_what_changed_where_the_poller_keeps_history(
     ChangingPlatform.changed, now[0] = True, 1030.0
     await poller.poll()
     app = build_api(Engine(inventory, platforms={"fake": ChangingPlatform}, statistics=poller), TOKEN)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://netgpt.test", headers=BEARER) as client:
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://netgpt.test", headers=BEARER)
+
+
+@pytest.mark.anyio
+async def test_changes_answers_with_what_changed_where_the_poller_keeps_history(
+    api: httpx.AsyncClient, inventory: Inventory, counter_reads: dict[str, int]
+) -> None:
+    async with await changed_api(inventory) as client:
         found = await client.get("/changes", params={"device": "leaf1", "minutes": 10})
         neighbors = await client.get("/tables/ospf_neighbors")
         refused = await client.get("/changes", params={"table": "arp_table"})
@@ -333,3 +342,28 @@ async def test_changes_answers_with_what_changed_where_the_poller_keeps_history(
     assert refused.status_code == 400 and "not of arp_table" in refused.json()["error"]
     # The fixture's poller keeps no history, so its API has no route for it, as its MCP server has no tool.
     assert (await api.get("/changes")).status_code == 404
+
+
+@pytest.mark.anyio
+async def test_the_reads_answer_as_the_network_was_at_a_moment_where_the_poller_keeps_history(
+    api: httpx.AsyncClient, inventory: Inventory, counter_reads: dict[str, int]
+) -> None:
+    async with await changed_api(inventory) as client:
+        neighbors = await client.get("/tables/ospf_neighbors", params={"at": "00:16:40"})
+        view = await client.get("/view", params={"layer": "l3", "at": "30 seconds ago"})
+        path = await client.get("/path", params={"source": "leaf1", "destination": "203.0.113.5", "at": "00:16:40"})
+        arp = await client.get("/tables/arp_table", params={"at": "00:16:40"})
+        unreadable = await client.get("/topology", params={"at": "yesterday"})
+    check("OspfNeighbor", neighbors.json(), "table")
+    assert [item["router_id"] for item in neighbors.json()["items"]] == ["10.0.0.2"]
+    check("View", view.json())
+    assert view.json()["at"] == 1000
+    check("ForwardingPath", path.json())
+    assert path.json()["outcome"] == "left_inventory"
+    assert arp.status_code == 400 and "no history of ARP and MAC tables" in arp.json()["error"]
+    assert unreadable.status_code == 400 and "'yesterday' isn't a moment NetGPT can read" in unreadable.json()["error"]
+    # The fixture's poller keeps no history, so a moment is refused, saying why.
+    refused = await api.get("/topology", params={"at": "5 minutes ago"})
+    assert refused.status_code == 400 and "keeps no history of the tables" in refused.json()["error"]
+    # Now, the view has no moment.
+    assert (await api.get("/view")).json()["at"] is None

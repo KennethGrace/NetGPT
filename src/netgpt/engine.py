@@ -8,6 +8,11 @@ pings within the inventory's limits; and owns the poller whose counters give eac
 port's traffic, and whose history of the tables says what changed in them: each
 table's answer says what changed lately in the rows asked for.
 
+An engine at a moment (Engine.at) answers every table as NetGPT last read it then,
+from that history, so the tables, the graphs, the paths, and the views of the
+network as it was come from the same code as now's. ARP and MAC tables aren't
+kept, so the network then has no hosts.
+
 A device's answer can be shared (SharedReads): kept for a while, and handed to
 every request that asks within it. A face that serves frontends redrawing every
 poll reads through an engine that shares (Engine.reading); the MCP server's engine
@@ -31,11 +36,15 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequen
 from typing import Any, Literal, TypeVar
 
 import icmplib
+from pydantic import BaseModel
 
 from netgpt import filters
 from netgpt.forwarding import ForwardingPath, trace_path
 from netgpt.guard import GuardError
-from netgpt.history import HISTORY, RECENT_CHANGES, Changes, Row, change_lines
+from netgpt.history import (
+    HISTORY, RECENT_CHANGES, Changes, MomentError, Row, Snapshot, ago, change_lines, clock, duration,
+)
+from netgpt.history import moment as read_moment
 from netgpt.inventory import Inventory, InventoryError
 from netgpt.platforms import PLATFORMS, Platform, PlatformError, platform_for
 from netgpt.platforms import connect as connect_to
@@ -81,8 +90,26 @@ MAX_DEVICE_SWEEP_ADDRESSES = 256
 Table = Literal[
     "lldp_neighbors", "interfaces", "mac_table", "arp_table", "routes", "bgp_sessions", "ospf_neighbors", "ospf_interfaces"
 ]
-# What a device answered when asked for a table: its rows, or the error it failed with.
-Answer = list[Any] | InventoryError | GuardError | PlatformError
+
+
+class NotKnown(Exception):
+    """What NetGPT's history can't say of a device's table at a moment: it doesn't reach back that far, or wasn't read."""
+
+
+# What a device answered when asked for a table: its rows, or the error it failed with. At a moment, what NetGPT's
+# history says it answered then.
+Answer = list[Any] | InventoryError | GuardError | PlatformError | NotKnown
+
+# The record each table's kept rows are, by the table.
+KEPT_AS: dict[str, type[BaseModel]] = {
+    "lldp_neighbors": LldpNeighbor, "interfaces": Interface, "routes": Route, "bgp_sessions": BgpSession,
+    "ospf_neighbors": OspfNeighbor, "ospf_interfaces": OspfInterface,
+}
+# Said when a table is asked for at a moment that NetGPT keeps no history of.
+NO_PAST_HOSTS = (
+    "NetGPT keeps no history of ARP and MAC tables, which change all the time, so it can't say how they were then. "
+    "Ask for them now, without at."
+)
 
 T = TypeVar("T")
 
@@ -149,11 +176,17 @@ class Engine:
         platforms: dict[str, type[Platform]] = PLATFORMS,
         statistics: Poller | None = None,
         shared: SharedReads | None = None,
+        moment: float | None = None,
     ) -> None:
         self.inventory = inventory
         self.platforms = platforms
         self.statistics = statistics
         self.shared = shared
+        # The moment, in seconds since the epoch, an engine at a moment (Engine.at) answers for: None for now.
+        self.moment = moment
+        # Each (device, table)'s snapshot current at the moment, read from the store once for the engine.
+        self._kept: dict[tuple[str, str], Snapshot] | None = None
+        self._recalling = asyncio.Lock()
         # When the oldest answer this engine was handed was read, on the shared reads' clock.
         self.oldest: float | None = None
         # Whose question the model is answering, for a page whose tools are in its own process: they reach the
@@ -190,6 +223,32 @@ class Engine:
         """An engine for one request that reads through shared: the same inventory, platforms, and poller."""
         return Engine(self.inventory, self.platforms, self.statistics, shared)
 
+    def at(self, when: str | None) -> Engine:
+        """
+        The engine as the network was at a moment, as history.moment reads when: every
+        table as NetGPT last read it then, from the history the poller keeps. Itself,
+        for now (when is None, blank, or "now"). Raises RequestError without history,
+        or for a moment it can't read, still to come, or further back than it keeps.
+        """
+        if (when or "").strip().lower() in ("", "now"):
+            return self
+        # Without history, that is the answer, however the moment is written.
+        poller = self.history()
+        now = poller.now()
+        try:
+            moment = read_moment(when, now)
+        except MomentError as error:
+            raise RequestError(str(error)) from None
+        if moment is None:
+            return self
+        if now - moment > poller.store.history_reach:
+            raise RequestError(
+                f"NetGPT keeps the tables' history for {duration(poller.store.history_reach)}, and {when} is further back."
+            )
+        past = Engine(self.inventory, self.platforms, self.statistics, moment=moment)
+        past.answering = self.answering
+        return past
+
     @contextlib.asynccontextmanager
     async def running(self) -> AsyncIterator[Engine]:
         """Poll in the background while the block runs, if the engine polls. Faces that hold it at once share one poller."""
@@ -221,8 +280,45 @@ class Engine:
             log("Query failed on %s: %s", name, error)
             return error
 
+    async def recalled(self, name: str, table: Table, args: tuple[str, ...]) -> Answer:
+        """
+        One device's answer to a table at the engine's moment: its rows as NetGPT last
+        read them at or before it, or why that isn't known. A table the device's platform
+        doesn't read has no history, so it is unsupported then as now.
+        """
+        assert self.moment is not None
+        poller = self.history()
+        async with self._recalling:
+            if self._kept is None:
+                found = await poller.store.snapshots(self.moment, self.moment, tables=HISTORY)
+                self._kept = {(kept.device, kept.table): kept for kept in found}
+        then = f"{clock(self.moment, poller.now())} UTC"
+        if table not in HISTORY:
+            return UnsupportedError(f"NetGPT keeps no history of {name}'s {table}, so it can't say how it was at {then}.")
+        kept = self._kept.get((name, table))
+        if kept is None:
+            if any(device == name for device, _ in self._kept):
+                return UnsupportedError(f"{name}'s platform doesn't read {table}, so NetGPT has no history of it.")
+            # Its history begins later, or it has never been read.
+            return NotKnown(f"NetGPT kept nothing of {name}'s tables by {then}.")
+        if self.moment - kept.seen > poller.longest:
+            return NotKnown(
+                f"NetGPT last read {name}'s {table} at {clock(kept.seen, poller.now())} UTC, "
+                f"{ago(self.moment - kept.seen).removesuffix(' ago')} before {then}, so how it was then isn't known."
+            )
+        if kept.error is not None:
+            return NotKnown(f"NetGPT couldn't read {name} at {then}: {kept.error}")
+        rows = [KEPT_AS[table].model_validate(row) for row in kept.rows or []]
+        # Routes are kept for every network instance at once, and asked for in one.
+        return [row for row in rows if not args or getattr(row, "network_instance", None) == args[0]]
+
     async def ask(self, name: str, table: Table, *args: str) -> Answer:
-        """One device's answer to a table: shared, if this engine shares reads, and read now if not."""
+        """
+        One device's answer to a table: at the engine's moment, from the history; shared,
+        if this engine shares reads; and read now if not.
+        """
+        if self.moment is not None:
+            return await self.recalled(name, table, args)
         if self.shared is None:
             return await self.read(name, table, args)
         answer, at = await self.shared.read((name, table, args), lambda: self.read(name, table, args))
@@ -280,6 +376,8 @@ class Engine:
         vlan: list[int] | None = None,
         interface: list[str] | None = None,
     ) -> Collection[MacEntry]:
+        if self.moment is not None:
+            raise RequestError(NO_PAST_HOSTS)
         parts, ports = filters.mac_parts(mac), filters.ports(interface)
         items, errors = await self.collect(devices, "mac_table")
         kept = [
@@ -295,6 +393,8 @@ class Engine:
         mac: list[str] | None = None,
         interface: list[str] | None = None,
     ) -> Collection[ArpEntry]:
+        if self.moment is not None:
+            raise RequestError(NO_PAST_HOSTS)
         networks, parts, ports = filters.networks(address), filters.mac_parts(mac), filters.ports(interface)
         items, errors = await self.collect(devices, "arp_table")
         kept = [
@@ -353,10 +453,13 @@ class Engine:
     # The graphs, and the paths through them.
 
     async def layer2(self) -> tuple[Topology, list[Interface]]:
-        """The layer 2 graph, and every device's interfaces, which layer 3 and the path walk need too."""
+        """
+        The layer 2 graph, and every device's interfaces, which layer 3 and the path walk
+        need too. At a moment, the graph has no hosts: ARP tables aren't kept.
+        """
         (neighbors, lldp_errors), (bindings, arp_errors), (macs, mac_errors), (found, interface_errors) = await asyncio.gather(
             self.collect(None, "lldp_neighbors"),
-            self.collect(None, "arp_table"),
+            self.collect(None, "arp_table", optional=self.moment is not None),
             self.collect(None, "mac_table", optional=True),
             self.collect(None, "interfaces", optional=True),
         )
@@ -430,7 +533,8 @@ class Engine:
         else:
             (topology, found), traced = await self.layer2(), None
         graph = await self.at_layer(topology, found, layer, network_instance)
-        return make_view(graph, title, focus or [], highlight or [], notes or {}, plane, traced)
+        view = make_view(graph, title, focus or [], highlight or [], notes or {}, plane, traced)
+        return view if self.moment is None else view.model_copy(update={"at": self.moment})
 
     # The polled counters.
 
@@ -469,15 +573,16 @@ class Engine:
     async def recent(self, devices: list[str] | None, table: str, keep: Callable[[Row], bool] | None = None) -> list[str]:
         """
         What changed lately in a table's rows that keep takes, on the devices asked for
-        (or every one), as the model reads it: nothing, if the engine keeps no history.
-        A store that can't say is no reason to fail the table's answer.
+        (or every one), as the model reads it: before the engine's moment, at one.
+        Nothing, if the engine keeps no history. A store that can't say is no reason to
+        fail the table's answer.
         """
         poller = self.statistics
         if poller is None or not poller.history:
             return []
         names = [self.inventory.name_of(name) for name in devices] if devices else None
         try:
-            found = await poller.changes(names, RECENT_CHANGES / 60, [table], keep)
+            found = await poller.changes(names, RECENT_CHANGES / 60, [table], keep, until=self.moment)
         except StoreError as error:
             logger.warning("Reading what changed in %s failed: %s", table, error)
             return []

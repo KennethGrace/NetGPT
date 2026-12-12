@@ -14,6 +14,7 @@ import ipaddress
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable
+from datetime import UTC, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -55,6 +56,11 @@ class View(BaseModel):
     path: ForwardingPath | None = Field(None, description="The forwarding path the view shows, if it shows one.")
     trouble: list[str] = Field(default_factory=list, description="IDs of the nodes where the path is lost.")
     errors: list[DeviceError] = Field(default_factory=list)
+    at: float | None = Field(
+        None,
+        description="The moment the view shows the network as it was, in seconds since the epoch, from NetGPT's history "
+        "of its tables: with no hosts, since ARP and MAC tables aren't kept. null for the network now.",
+    )
 
 
 class _Resolver:
@@ -368,6 +374,11 @@ def describe(view: View) -> str:
         f'The user now sees "{view.title}": {planes} {"as" if view.layer == "ospf" else "at"} {layer[view.layer]}, '
         f"{len(view.nodes)} nodes and {len(view.links)} links."
     ]
+    if view.at is not None:
+        lines.append(
+            f"It shows the network as it was at {datetime.fromtimestamp(view.at, UTC):%Y-%m-%d %H:%M:%S} UTC, from "
+            "NetGPT's history of its tables, and the page says so. ARP and MAC tables aren't kept, so it has no hosts."
+        )
     if len(focused) == len(view.nodes):
         lines.append("Nothing is singled out; the whole graph is in focus.")
     else:

@@ -54,9 +54,10 @@ class TableAnswer(Collection[PrimitiveT], Generic[PrimitiveT]):
     changes: list[str] = Field(
         default_factory=list,
         description=(
-            f"What changed in these rows over the last {RECENT_CHANGES / 60:g} minutes, oldest first, as NetGPT found "
-            "reading the table every poll: each row that came, went, or changed, and when, in a sentence. Empty when "
-            "nothing did, or when NetGPT keeps no history."
+            f"What changed in these rows over the {RECENT_CHANGES / 60:g} minutes before the answer's moment (now, unless "
+            "it was asked for as it was at another), oldest first, as NetGPT found reading the table every poll: each "
+            "row that came, went, or changed, and when, in a sentence. Empty when nothing did, or when NetGPT keeps no "
+            "history."
         ),
     )
 

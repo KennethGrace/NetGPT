@@ -415,7 +415,7 @@ class Poller:
         async def one(name: str) -> None:
             counted: tuple[list[Any], list[Any]] | PlatformError | InventoryError
             tables: dict[str, list[Any] | str] = {}
-            longest = LONGEST_GAP * self.interval
+            longest = self.longest
             try:
                 async with connect(self._inventory, name, self._platforms) as platform:
                     try:
@@ -511,6 +511,11 @@ class Poller:
                 await self.store.close()
 
     @property
+    def longest(self) -> float:
+        """The longest time between two reads, in seconds, that NetGPT measures across: more is a gap."""
+        return LONGEST_GAP * self.interval
+
+    @property
     def reach(self) -> float:
         """How far back, in seconds, statistics reach: as far as the store keeps anything."""
         return self.store.reach
@@ -525,19 +530,22 @@ class Poller:
         minutes: float,
         tables: Sequence[str] | None = None,
         keep: Callable[[Row], bool] | None = None,
+        until: float | None = None,
     ) -> Changes:
         """
         What changed in the tables over the last minutes, as far back as the store keeps
         them, on the devices and tables named (or every one), narrowed to the rows keep
-        takes, with the gaps in what is known. Raises StoreError if the store can't say.
+        takes, with the gaps in what is known: the minutes before until, if it is given,
+        and before now if not. Raises StoreError if the store can't say.
         """
-        seconds = min(minutes * 60, self.store.history_reach)
         now = self._clock()
-        since = now - seconds
-        found = await self.store.snapshots(since, devices=devices, tables=tables)
-        changes, gaps = changes_in(found, since, LONGEST_GAP * self.interval, keep)
+        end = now if until is None else min(until, now)
+        seconds = min(minutes * 60, self.store.history_reach - (now - end))
+        since = end - seconds
+        found = await self.store.snapshots(since, until=None if until is None else end, devices=devices, tables=tables)
+        changes, gaps = changes_in(found, since, self.longest, keep)
         # Nothing kept yet is a history that begins now.
-        begins = min((kept.at for kept in found), default=now)
+        begins = min((kept.at for kept in found), default=end)
         return Changes(minutes=seconds / 60, begins=begins if begins > since else None, changes=changes, gaps=gaps)
 
     async def summary(self, device: str, port: str, since: float, step: int | None) -> InterfaceTraffic | None:
@@ -571,7 +579,7 @@ class Poller:
         async def intervals(device: str, port: str) -> list[Packets]:
             if (device, port) not in read:
                 samples = await self.store.samples(device, port, since)
-                read[(device, port)] = packets(samples, LONGEST_GAP * self.interval, self._errors_left_out.get(device, True))
+                read[(device, port)] = packets(samples, self.longest, self._errors_left_out.get(device, True))
             return read[(device, port)]
 
         found = {}

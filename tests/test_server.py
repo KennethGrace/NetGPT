@@ -413,3 +413,80 @@ async def test_a_server_whose_poller_keeps_no_history_offers_no_changes_and_its_
         instructions = client.instructions or ""
     assert "changes" not in offered and "interface_traffic" in offered
     assert routes["changes"] == [] and "keeps what changed" not in instructions
+
+
+@pytest.mark.anyio
+async def test_a_table_asked_for_at_a_moment_is_as_netgpt_last_read_it_then(
+    inventory: Inventory, counter_reads: dict[str, int]
+) -> None:
+    engine, _ = await changed_engine(inventory)
+    async with Client(build_server(engine)) as client:
+        assert "15 minutes ago or 23:38:20" in (client.instructions or "")
+        then = (await client.call_tool("ospf_neighbors", {"at": "00:16:50"})).structured_content
+        now = (await client.call_tool("ospf_neighbors", {})).structured_content
+        toward = (await client.call_tool(
+            "routes", {"devices": ["leaf1"], "destination": "203.0.113.5", "at": "30 seconds ago"}
+        )).structured_content
+        early = (await client.call_tool("ospf_neighbors", {"at": "5 minutes ago"})).structured_content
+        arp = await client.call_tool("arp_table", {"at": "00:16:50"})
+    # The neighbor that went is there as it was then, though it isn't now; nothing had changed in the minutes before.
+    assert [(item["device"], item["router_id"], item["state"]) for item in then["items"]] == [("leaf1", "10.0.0.2", "full")]
+    assert (then["changes"], now["items"]) == ([], [])
+    assert [hop["address"] for hop in toward["items"][0]["next_hops"]] == ["10.0.0.1"]
+    # Before the history begins, nothing is known of any device, and a device that couldn't be read has none.
+    assert early["items"] == [] and {error["device"]: error["error"] for error in early["errors"]} == {
+        name: f"NetGPT kept nothing of {name}'s tables by 00:12:10 UTC." for name in ("leaf1", "leaf2", "broken", "mystery")
+    }
+    then_errors = {error["device"] for error in then["errors"]}
+    assert then_errors == {"broken", "mystery"}
+    # ARP and MAC tables aren't kept, so their tools don't offer at, and refuse it rather than answer for now.
+    assert arp.is_error and "NetGPT keeps no history of ARP and MAC tables" in arp.content[0].text
+
+
+@pytest.mark.anyio
+async def test_a_path_and_a_view_at_a_moment_come_from_the_tables_as_they_were(
+    inventory: Inventory, counter_reads: dict[str, int]
+) -> None:
+    engine, _ = await changed_engine(inventory)
+    async with Client(build_server(engine, display=True)) as client:
+        ends = {"source": "leaf1", "destination": "203.0.113.5"}
+        then = (await client.call_tool("forwarding_path", ends | {"at": "00:16:40"})).structured_content
+        now = (await client.call_tool("forwarding_path", ends)).structured_content
+        drawn = await client.call_tool("display", {"title": "Before", "at": "00:16:40"})
+        unreadable = await client.call_tool("topology", {"at": 15})
+        too_old = await client.call_tool("topology", {"at": "2 days ago"})
+    # Before leaf1's default route moved, it went to spine1; now its next hop is on no network leaf1 is on.
+    assert (then["outcome"], [hop["node"] for hop in then["hops"]]) == ("left_inventory", ["leaf1", "spine1"])
+    assert now["outcome"] == "unresolved"
+    # The page draws the view as it was, and says so; the model is told too, and that it has no hosts.
+    assert drawn.structured_content["at"] == 1000
+    assert "as it was at 1970-01-01 00:16:40 UTC" in drawn.content[0].text and "no hosts" in drawn.content[0].text
+    assert not any(node["kind"] == "host" for node in drawn.structured_content["nodes"])
+    assert unreadable.is_error and "'15' isn't a moment NetGPT can read. Say how long ago" in unreadable.content[0].text
+    assert too_old.is_error and "keeps the tables' history for 1 hour, and 2 days ago is further back" in too_old.content[0].text
+
+
+@pytest.mark.anyio
+async def test_at_is_offered_only_where_netgpt_keeps_the_tables_history(
+    inventory: Inventory, counter_reads: dict[str, int]
+) -> None:
+    def offering(statistics: Poller | None) -> Engine:
+        return Engine(inventory, platforms={"fake": ChangingPlatform}, statistics=statistics)
+
+    offers: list[set[str]] = []
+    for engine in (
+        offering(Poller(inventory, platforms={"fake": ChangingPlatform}, interval=30)),
+        offering(Poller(inventory, platforms={"fake": ChangingPlatform}, interval=30, history=False)),
+        offering(None),
+    ):
+        async with Client(build_server(engine, display=True)) as client:
+            tools = (await client.list_tools()).tools
+            offers.append({tool.name for tool in tools if "at" in tool.input_schema.get("properties", {})})
+            # Without history, the tools answer for now as they did.
+            assert not (await client.call_tool("routes", {})).is_error
+    assert offers == [
+        {"lldp_neighbors", "interfaces", "routes", "bgp_sessions", "ospf_neighbors", "ospf_interfaces", "topology",
+         "forwarding_path", "display"},
+        set(),
+        set(),
+    ]

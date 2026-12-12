@@ -69,6 +69,8 @@ less than a minute ago (between 14:01:30 and 14:02:00 UTC): ops-dc's 12 ospfv2 r
 
 A table's changes follow its filters, so `routes` for a destination says what changed in the routes that forward it. The `changes` tool says the same over any window, for any devices and tables, with when the history begins and any time a device couldn't be read.
 
+Those six tables, `topology`, `forwarding_path`, and `display` take `at` too, to answer as the network was at a moment: how long ago (`15 minutes ago`), or a time on UTC's clock as the changes give it (`23:38:20`, or `2026-12-11 23:38:20`). Each device's table is as NetGPT last read it then, and the graphs and paths are built from those tables by the same code as now's, so the path traffic took before a route moved is one call. ARP and MAC tables change all the time and aren't kept, so the network then has no hosts, and `arp_table` and `mac_table` refuse a moment. A device NetGPT didn't read then, or couldn't, is an error beside the others. The page labels a view of the past with when it shows ("as it was at 16:17:43"), and leaves its links' traffic out, since the rates are now's.
+
 ## Safety model
 
 - **Inventory only.** Tools take device names from the inventory. The model cannot point NetGPT at any other host. `ping_sweep` only covers networks listed under `sweep_networks`, up to /22 from the NetGPT host and /24 from a device.
@@ -346,14 +348,16 @@ netgpt-engine --inventory lab/wan/inventory.yml --listen 127.0.0.1:8081   # --st
 | Route | Answers with |
 |---|---|
 | `devices` | The inventory's devices. |
-| `topology?layer=l2\|l3\|ospf&plane=data\|management\|all&network_instance=default&focus=…` | `Topology`: the network as one graph, or the part of it around the nodes in focus. |
-| `path?source=…&destination=…&network_instance=default` | `ForwardingPath`: the way packets go, read from the routing tables. |
-| `view?layer=…&focus=…&highlight=…&source=…&destination=…&title=…` | `View`: the graph with your focus and highlight (each repeated for several names), and a path if you give its two ends. |
+| `topology?layer=l2\|l3\|ospf&plane=data\|management\|all&network_instance=default&focus=…&at=…` | `Topology`: the network as one graph, or the part of it around the nodes in focus. |
+| `path?source=…&destination=…&network_instance=default&at=…` | `ForwardingPath`: the way packets go, read from the routing tables. |
+| `view?layer=…&focus=…&highlight=…&source=…&destination=…&title=…&at=…` | `View`: the graph with your focus and highlight (each repeated for several names), and a path if you give its two ends. |
 | `tables/<table>?device=…` | One table's rows from every device, or those named: `lldp_neighbors`, `interfaces`, `mac_table`, `arp_table`, `routes` (with `network_instance`), `bgp_sessions`, `ospf_neighbors`, or `ospf_interfaces`. Each takes its tool's filters, each repeated for several values: `mac_table?vlan=80&interface=Eth1/32`. The tables NetGPT keeps the history of add `changes`, what changed lately in the rows asked for. |
 | `traffic?device=…&minutes=5` | `Traffic`: every polled port's latest rates and recent errors. |
 | `chart?port=…&metric=traffic\|percent\|errors&minutes=15` | `Chart`: ports' rates over the window, with links named `device--device`. |
 | `changes?device=…&table=…&minutes=60` | `Changes`: what changed in the tables over the window, each change with the row as it was and is, the fields that changed, and the two reads it came between; and the gaps. Only while NetGPT keeps the history. |
 | `schema` | The schema itself. |
+
+While NetGPT keeps the tables' history, the topology, path, view, and table routes take `at`, a moment, and answer as the network was then ([Tools](#tools) says how to name one); a view says its moment in `at`.
 
 ```bash
 curl -H "Authorization: Bearer $NETGPT_ENGINE_TOKEN" 'http://127.0.0.1:8081/api/v1/path?source=branch&destination=10.20.100.10'

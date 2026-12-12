@@ -21,6 +21,7 @@ import hashlib
 import ipaddress
 import itertools
 import json
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -224,6 +225,51 @@ def clock(moment: float, now: float) -> str:
     """A moment on UTC's clock: the time alone on the day of now, and the date too on any other."""
     stamp, today = datetime.fromtimestamp(moment, UTC), datetime.fromtimestamp(now, UTC)
     return stamp.strftime("%H:%M:%S" if stamp.date() == today.date() else "%Y-%m-%d %H:%M:%S")
+
+
+class MomentError(ValueError):
+    """A moment NetGPT can't read, or one still to come."""
+
+
+# How long ago, as people and models write it: 15 minutes ago, 2 hours ago, 90s.
+AGO = re.compile(r"^(\d+(?:\.\d+)?)\s*(s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?)(?:\s+ago)?$", re.IGNORECASE)
+# A time on the clock: 23:38, or 23:38:20.
+CLOCK_TIME = re.compile(r"^(\d{1,2}):(\d{2})(?::(\d{2}))?$")
+
+
+def moment(text: str | None, now: float) -> float | None:
+    """
+    The moment text names, in seconds since the epoch, or None for now (nothing, or
+    "now"). It reads how long ago (15 minutes ago), a time on UTC's clock as the
+    changes give it (23:38:20: the latest such time, today's or yesterday's), or a
+    date and time (2026-12-11 23:38:20, or ISO 8601 with its offset; UTC without
+    one). Raises MomentError for anything else, or for a moment still to come.
+    """
+    said = (text or "").strip()
+    if not said or said.lower() == "now":
+        return None
+    told = (
+        f"Say how long ago (15 minutes ago), or a time on UTC's clock as the changes give it (23:38:20, or "
+        f"{datetime.fromtimestamp(now, UTC):%Y-%m-%d} 23:38:20)."
+    )
+    plain = re.sub(r"\s*UTC$", "", said, flags=re.IGNORECASE)
+    if found := AGO.match(plain):
+        unit = {"s": 1, "m": 60, "h": 3600, "d": 24 * 3600}[found.group(2)[0].lower()]
+        return now - float(found.group(1)) * unit
+    try:
+        if found := CLOCK_TIME.match(plain):
+            hour, minute, second = (int(part or 0) for part in found.groups())
+            today = datetime.fromtimestamp(now, UTC).replace(hour=hour, minute=minute, second=second, microsecond=0)
+            at = today.timestamp()
+            # A time later than now today is yesterday's.
+            return at - 24 * 3600 if at > now else at
+        stamp = datetime.fromisoformat(plain)
+    except ValueError:
+        raise MomentError(f"{said!r} isn't a moment NetGPT can read. {told}") from None
+    at = (stamp if stamp.tzinfo is not None else stamp.replace(tzinfo=UTC)).timestamp()
+    if at > now:
+        raise MomentError(f"{said} is still to come: it is {datetime.fromtimestamp(now, UTC):%Y-%m-%d %H:%M:%S} UTC now.")
+    return at
 
 
 def hops(value: Any) -> str:

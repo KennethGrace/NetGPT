@@ -13,6 +13,7 @@ import pytest
 from netgpt.engine import Engine, RequestError, SharedReads
 from netgpt.guard import GuardError
 from netgpt.inventory import Inventory, InventoryError
+from netgpt.primitives import NextHop, Route
 from netgpt.statistics import Poller
 
 from fakes import CabledPlatform, FakePlatform
@@ -96,3 +97,42 @@ async def test_shared_reads_read_again_after_something_no_one_anticipated() -> N
             await shared.read(("leaf1", "lldp_neighbors", ()), fails)
     # A device's own failure is an answer, and kept; a bug isn't, and the next request tries again.
     assert len(tries) == 2
+
+
+@pytest.mark.anyio
+async def test_a_table_at_a_moment_nothing_read_or_one_its_device_failed_is_not_known(inventory: Inventory) -> None:
+    now = [1000.0]
+    poller = Poller(inventory, platforms={"fake": FakePlatform}, interval=30, clock=lambda: now[0])
+    engine = Engine(inventory, platforms={"fake": FakePlatform}, statistics=poller)
+    routes = [
+        Route(device="leaf1", network_instance="default", prefix=prefix, protocol=protocol, next_hops=[hop])
+        for prefix, protocol, hop in (
+            ("10.0.0.0/31", "local", NextHop(interface="ethernet-1/49.0")), ("0.0.0.0/0", "static", NextHop(address="10.0.0.1"))
+        )
+    ]
+    await poller.store.keep_tables(1000, "leaf1", {"routes": routes, "ospf_neighbors": []}, longest=poller.longest)
+    # Five minutes go unread, then leaf1 answers again, and then fails.
+    await poller.store.keep_tables(1300, "leaf1", {"routes": routes, "ospf_neighbors": []}, longest=poller.longest)
+    await poller.store.keep_tables(1330, "leaf1", {"routes": "leaf1: connection refused"}, longest=poller.longest)
+    now[0] = 1340.0
+
+    def told(answer: object) -> dict[str, str]:
+        return {error.device: error.error for error in getattr(answer, "errors")}
+
+    unread = await engine.at("00:19:00").routes(["leaf1"])
+    assert unread.items == [] and told(unread) == {
+        "leaf1": "NetGPT last read leaf1's routes at 00:16:40 UTC, 2 minutes before 00:19:00 UTC, so how it was then "
+        "isn't known."
+    }
+    read = await engine.at("00:16:50").routes(["leaf1"])
+    assert {route.prefix for route in read.items} == {"10.0.0.0/31", "0.0.0.0/0"} and read.errors == []
+    failed = await engine.at("00:22:15").routes(["leaf1"])
+    assert told(failed) == {"leaf1": "NetGPT couldn't read leaf1 at 00:22:15 UTC: leaf1: connection refused"}
+    # A table the device's platform never answered has no history, as it has no answer now.
+    assert told(await engine.at("00:16:50").bgp_sessions(["leaf1"])) == {
+        "leaf1": "leaf1's platform doesn't read bgp_sessions, so NetGPT has no history of it."
+    }
+    with pytest.raises(RequestError, match="NetGPT keeps no history of ARP and MAC tables"):
+        await engine.at("00:16:50").arp_table()
+    # Now is the engine itself.
+    assert engine.at(None) is engine and engine.at(" now ") is engine
