@@ -49,6 +49,7 @@ python lab/game.py --lab wan --anywhere ...       # each fault at a random one o
 python lab/game.py --lab wan --everywhere --faults auth ...   # every one of a fault's places, once each
 python lab/game.py --lab wan --no-history ...     # without what changed since before the break (+history on the board)
 python lab/game.py --lab wan --no-events ...      # without what is going on in list_devices (+events on the board)
+python lab/game.py --lab wan --anywhere --seed 1 ...   # the same breaks, in the same places, as any game with seed 1
 ```
 
 ## Layout

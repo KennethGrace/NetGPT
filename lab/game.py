@@ -26,6 +26,7 @@ from the repository root with the lab deployed:
     python lab/game.py --lab wan --everywhere --faults auth --model ...     # every one of auth's places, once each
     python lab/game.py --lab wan --no-history --model ...                   # without what changed since before the break
     python lab/game.py --lab wan --no-events --model ...                    # without what is going on, in list_devices
+    python lab/game.py --lab wan --anywhere --seed 1 --model ...            # the same rounds as another game with seed 1
     python lab/game.py --scoreboard                                         # add --answers to read them
     python lab/game.py --rejudge --model ... --ollama ...                   # judge every round again
 
@@ -423,7 +424,12 @@ async def play(args: argparse.Namespace) -> None:
         breaks = [[variant.key] for name in args.faults or lab.faults for variant in lab.variants.get(name, ())] * args.rounds
     else:
         breaks = [[name] for name in args.faults or lab.faults] * args.rounds
+    # A seeded game draws the same breaks in the same order, in the same places, so two games (with and without
+    # events, say) play the same rounds. Every place is drawn before the first round, so nothing a round does moves them.
+    if args.seed is not None:
+        random.seed(args.seed)
     random.shuffle(breaks)
+    placed = [gremlin.place(lab, names, anywhere) for names in breaks]
     # A place is named fault@place.
     polled = sorted({name for names in breaks for name in names if lab.faults[name.split('@')[0]].polled})
     if polled and not args.poll_interval:
@@ -432,8 +438,7 @@ async def play(args: argparse.Namespace) -> None:
     async with httpx.AsyncClient(base_url=args.ollama, timeout=httpx.Timeout(args.timeout, connect=10.0)) as http:
         think = args.think if args.think is not None else await supports_thinking(http, args.model)
         keep_notes = args.keep_notes
-        for number, names in enumerate(breaks, 1):
-            faults = gremlin.place(lab, names, anywhere)
+        for number, faults in enumerate(placed, 1):
             print(f"\nRound {number} of {len(breaks)}: {gremlin.complaint(faults)}", flush=True)
             # Each round polls from its start, so what a round's fault did to the counters isn't in the next round's.
             # It reads the tables from its start too, before the break, so with history the model can see what the
@@ -451,6 +456,8 @@ async def play(args: argparse.Namespace) -> None:
             await judge_round(http, args.judge or args.model, record)
             record.update(model=args.model, think=think, max_rounds=args.max_rounds, version=version,
                           poll_interval=args.poll_interval or None)
+            if args.seed is not None:
+                record.update(seed=args.seed, round=number)
             # Rounds before the model could read the history, or what is going on, have no field.
             if poller is not None:
                 record["history"] = args.history
@@ -568,6 +575,11 @@ def main() -> None:
         help="Break each fault in every one of its places, once each (and again for each --rounds), in random order (WAN).",
     )
     parser.add_argument("--rounds", type=int, default=1, help="Rounds of each fault (default: %(default)s).")
+    parser.add_argument(
+        "--seed", type=int,
+        help="Draw the breaks' order and places from this seed, so two games (with and without events, say) play the same "
+        "rounds (default: different every game).",
+    )
     parser.add_argument("--model", default=DEFAULT_MODEL, help=f"Ollama model (default: {DEFAULT_MODEL}).")
     parser.add_argument("--judge", help="Ollama model that judges the answers (default: --model).")
     parser.add_argument("--ollama", default=DEFAULT_OLLAMA, help=f"Ollama server URL (default: {DEFAULT_OLLAMA}).")
