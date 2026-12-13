@@ -273,14 +273,14 @@ class Engine:
             for device in self.inventory.devices
         ]
 
-    async def described(self) -> DevicesAnswer:
+    async def described(self, events: bool = True) -> DevicesAnswer:
         """
         The inventory's devices, each with what it says about itself (system): as the
         poller last read it, if it keeps the tables' history and has read it lately, or
         else read now, waiting no more than SYSTEM_DEADLINE for a device. A device whose
         system isn't known is listed all the same, with why in errors. changes says what
         changed in the devices' systems lately: a restart, a new version. events, first,
-        says what is going on in the network (going_on).
+        says what is going on in the network (going_on), unless events is False.
         """
         known = await self.latest("system")
         missing = [device.name for device in self.inventory.devices if device.name not in known]
@@ -295,7 +295,8 @@ class Engine:
                 errors.append(DeviceError(device=device.name, error=str(answer)))
             items.append(device)
         return DevicesAnswer(
-            events=await self.going_on(), items=items, errors=errors, changes=await self.recent(None, "system")
+            events=await self.going_on() if events else [], items=items, errors=errors,
+            changes=await self.recent(None, "system"),
         )
 
     async def going_on(self) -> list[str]:

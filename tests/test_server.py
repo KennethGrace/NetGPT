@@ -352,7 +352,7 @@ async def changed_engine(inventory: Inventory) -> tuple[Engine, Poller]:
 
 
 @pytest.mark.anyio
-async def test_list_devices_opens_with_what_goes_on_and_says_so_only_where_the_server_polls(
+async def test_list_devices_opens_with_what_goes_on_and_says_so_only_where_the_server_polls_and_tells_it(
     inventory: Inventory, counter_reads: dict[str, int]
 ) -> None:
     engine, _ = await changed_engine(inventory)
@@ -362,6 +362,7 @@ async def test_list_devices_opens_with_what_goes_on_and_says_so_only_where_the_s
         ("history", build_server(engine)),
         ("counters", build_server(Engine(inventory, platforms={"fake": FakePlatform}, statistics=unkept))),
         ("plain", build_server(Engine(inventory, platforms={"fake": FakePlatform}))),
+        ("untold", build_server(engine, events=False)),
     ):
         async with Client(server) as client:
             tools = {tool.name: tool for tool in (await client.list_tools()).tools}
@@ -377,9 +378,13 @@ async def test_list_devices_opens_with_what_goes_on_and_says_so_only_where_the_s
     assert "a cable losing packets, an adjacency lost, a device unreachable or restarted." in " ".join(description.split())
     description, instructions, _ = told["counters"]
     assert "a cable losing packets." in " ".join(description.split()) and "an adjacency lost" not in description
-    description, instructions, listed = told["plain"]
-    assert "opens with events" not in description and "opens with events" not in instructions
-    assert listed.structured_content["events"] == []
+    # A server that doesn't poll can't say what is going on, and an empty list would read as nothing: it answers as
+    # list_devices did before there were events, and so does one told not to say (a game's arm without them).
+    for name in ("plain", "untold"):
+        description, instructions, listed = told[name]
+        assert "opens with events" not in description and "opens with events" not in instructions
+        assert list(listed.structured_content) == ["items", "errors", "changes"]
+    assert told["untold"][2].structured_content["changes"] == told["history"][2].structured_content["changes"]
 
 
 @pytest.mark.anyio

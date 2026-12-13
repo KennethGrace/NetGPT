@@ -48,6 +48,7 @@ from netgpt.primitives import (
     BgpSession,
     Collection,
     CommandOutput,
+    DeviceInfo,
     DevicesAnswer,
     Interface,
     InterfaceTraffic,
@@ -87,9 +88,12 @@ interface_traffic reads the interface counters NetGPT polls every {interval:g} s
 sends and receives, now, on average, and at its busiest, how busy it is as a share of its speed, the
 errors, discards, and link flaps counted, which output queues dropped packets for lack of room, and on a
 cable between two devices NetGPT polls, how many packets one end sent that the other never counted
-arriving, over a window that reaches back as far as {reach}. list_devices opens with events: what is going on
-in the network, as NetGPT found it in what it polls, and what was over in the last {recent}.
+arriving, over a window that reaches back as far as {reach}.{events}
 """
+
+# What the statistics' instructions add where list_devices opens with events.
+EVENTS_INSTRUCTIONS = """ list_devices opens with events: what is going on
+in the network, as NetGPT found it in what it polls, and what was over in the last {recent}."""
 
 HISTORY_INSTRUCTIONS = """\
 NetGPT reads the devices' tables every {interval:g} seconds too, and keeps what changed in them. The answers of
@@ -129,10 +133,8 @@ LIST_EVENTS = (
 KEPT_EVENTS = ", an adjacency lost, a device unreachable or restarted"
 
 
-def with_events(doc: str, statistics: Poller | None) -> str:
-    """list_devices' description: its docstring, and where the server polls, what its answer opens with, in its style."""
-    if statistics is None:
-        return doc
+def with_events(doc: str, statistics: Poller) -> str:
+    """list_devices' description where its answer opens with events: its docstring, and what they are, in its style."""
     told = LIST_EVENTS.format(recent=duration(RECENT_CHANGES), kept=KEPT_EVENTS if statistics.history else "")
     lines = textwrap.wrap(told, 110)
     return doc.rstrip() + "".join(f"\n        {line}" for line in lines) + "\n        "
@@ -343,7 +345,7 @@ def without_commands(method: str, answer: HandlerResult, caller: Caller) -> Hand
     return answer
 
 
-def build_server(engine: Engine, display: bool = False, max_answer: int | None = None) -> MCPServer:
+def build_server(engine: Engine, display: bool = False, max_answer: int | None = None, events: bool = True) -> MCPServer:
     """
     Build the MCP server on an engine. display adds the tool that draws the network;
     only offer it to a client that can show the drawing. If the engine polls, the
@@ -352,6 +354,9 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
     tokens_in counts them): a table or graph bigger than that is refused with what it
     holds and how to narrow it, and show's output is cut off there. Over HTTP, a
     client may ask for its own limit in ANSWER_HEADER, which holds for its request.
+    Where the engine polls, list_devices opens with what is going on in the network
+    (Engine.going_on); events=False leaves it out, and the model is told what it was
+    told before there were events, so a game can play with and without them.
     """
 
 
@@ -359,11 +364,15 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
         return tally((item.device for item in items), most=len(engine.inventory.devices))
 
     statistics = engine.statistics
+    # Whether list_devices opens with what is going on: only where the server polls, since an empty list where it
+    # doesn't would read as nothing going on.
+    telling = events and statistics is not None
     instructions = (
         INSTRUCTIONS
         + (
             STATISTICS_INSTRUCTIONS.format(
-                interval=statistics.interval, reach=duration(statistics.reach), recent=duration(RECENT_CHANGES)
+                interval=statistics.interval, reach=duration(statistics.reach),
+                events=EVENTS_INSTRUCTIONS.format(recent=duration(RECENT_CHANGES)) if telling else "",
             )
             if statistics
             else ""
@@ -427,7 +436,17 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
         with answered():
             return await engine.described()
 
-    server.tool(annotations=READ_ONLY, description=with_events(list_devices.__doc__ or "", statistics))(list_devices)
+    async def list_devices_alone() -> TableAnswer[DeviceInfo]:
+        """list_devices where the server doesn't tell the model what is going on: as it answered before there were events."""
+        with answered():
+            answer = await engine.described(events=False)
+        return TableAnswer[DeviceInfo](items=answer.items, errors=answer.errors, changes=answer.changes)
+
+    if telling:
+        assert statistics is not None
+        server.tool(annotations=READ_ONLY, description=with_events(list_devices.__doc__ or "", statistics))(list_devices)
+    else:
+        server.tool(name="list_devices", annotations=READ_ONLY, description=list_devices.__doc__)(list_devices_alone)
 
     @server.tool(annotations=READ_ONLY)
     async def show(device: str, command: str) -> CommandOutput:
