@@ -291,9 +291,9 @@ def errors(
 ) -> list[Event]:
     """
     Each run of polls in which a port counted errors one way, in at least ERROR_POLLS
-    of them: output errors less the queue drops its platform counts among them. include
-    is what the platform counts among its input errors besides damaged packets, which an
-    input run says.
+    of them: output errors less the queue drops its platform counts among them. A run
+    going on says when its last errors were counted. include is what the platform
+    counts among its input errors besides damaged packets, which an input run says.
     """
     times = [(found.start, found.end) for found in spans]
     events = []
@@ -311,6 +311,10 @@ def errors(
             total = sum(counts[first : last + 1])
             named = "input" if direction == "in" else "output"
             says = f"{device}'s {port} counted {total:,} {named} errors in {polls} polls"
+            if ended is None:
+                # A run goes on until APART passes with no errors, so when the last were counted tells a port still
+                # counting them from one that has stopped.
+                says += f", the last of them {ago(now - spans[last].end)}"
             if direction == "in" and include is not None:
                 says += f"; {device} counts {include} among its input errors, not only damaged packets"
             errored = [index for index in range(first, last + 1) if flags[index]]

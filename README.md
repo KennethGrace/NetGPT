@@ -73,10 +73,10 @@ A table's changes follow its filters, so `routes` for a destination says what ch
 
 ```
 Going on, began 2 minutes ago, between 14:01:30 and 14:02:00 UTC: ops-core's OSPF neighbor 10.0.0.1 on ethernet-1/1.0 was full, then gone.
-Going on, began 2 minutes ago, between 14:01:35 and 14:02:05 UTC: hq-core's ethernet-1/10 counted 767 input errors in 5 polls; hq-core counts the packets it had no route for among its input errors, not only damaged packets.
+Going on, began 2 minutes ago, between 14:01:35 and 14:02:05 UTC: hq-core's ethernet-1/10 counted 767 input errors in 5 polls, the last of them less than a minute ago; hq-core counts the packets it had no route for among its input errors, not only damaged packets.
 ```
 
-SR Linux counts a packet it has no route for as an input error on the port it arrived on, so when a router loses its routes, the ports its traffic arrives on count errors with nothing wrong with their cables, and the sentence says so.
+SR Linux counts a packet it has no route for as an input error on the port it arrived on, so when a router loses its routes, the ports its traffic arrives on count errors with nothing wrong with their cables, and the sentence says so. Errors come and go, so a run of them goes on until 5 minutes pass without any, and says when the last were counted.
 
 Those tables' tools, `topology`, `forwarding_path`, and `display` take `at` too, to answer as the network was at a moment: how long ago (`15 minutes ago`), or a time on UTC's clock as the changes give it (`23:38:20`, or `2026-12-11 23:38:20`). Each device's table is as NetGPT last read it then, and the graphs and paths are built from those tables by the same code as now's, so the path traffic took before a route moved is one call. ARP and MAC tables change all the time and aren't kept, so the network then has no hosts, and `arp_table` and `mac_table` refuse a moment. A device NetGPT didn't read then, or couldn't, is an error beside the others. The page labels a view of the past with when it shows ("as it was at 16:17:43"), and leaves its links' traffic out, since the rates are now's.
 
@@ -246,6 +246,8 @@ When NetGPT polls (it does unless `--poll-interval 0`), the page also offers `ch
 #### Traffic on the map
 
 The **Devices** button among the map's controls opens a card in the inspector's place: each device, its role and address, its model and software, and how long it has been up, as NetGPT last read them (pointing at the uptime says since when, on your clock). A device NetGPT couldn't read says why. Each name wears its color and is tied to the map like a name in the conversation, and choosing a row selects the device, whose inspector says the same and leads back to the list. `list_devices` reads the same facts from the history when NetGPT keeps it, so neither the card nor the model's first call waits on the devices; a device the history hasn't read yet is asked then, for 10 seconds at most.
+
+While NetGPT polls, the card opens with what is going on in the network: the events the model reads first in `list_devices` (a port down or flapping, busy, or counting errors, a cable losing packets, an adjacency lost, a device unreachable or restarted), each with when it began on your clock, then what was over in the last 15 minutes. The **Devices** button counts what is going on (⚠ 2), and the map marks each where it is: ⚠ beside the name of each device it is at, and the link at its port in the warning color, with its ports named. Choosing an event selects where it is, and the inspector says each of its events, with the readings that showed it.
 
 While NetGPT polls, the map draws each link's traffic the way a network weathermap does. Beside the link runs a lane for each direction, on the right as the traffic travels, ending in an arrowhead. A lane's color is its share of the port's speed, from light (under 10%) to dark (75% or more), and focused links are labeled with their rates. A port that counted errors in the last 5 minutes gets ⚠ and the count beside its name. Select a link to read both directions in words, with a chart of the port; select a device to chart its ports on the map. The **Traffic** button hides it all, and the page remembers that choice.
 

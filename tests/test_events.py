@@ -119,7 +119,12 @@ def test_errors_in_one_poll_are_a_blip_and_errors_in_two_polls_not_long_apart_ar
     assert (event.kind, event.direction, event.began, event.ended) == ("errors", "in", 30, None)
     # The first poll in the window counted some, so they may have begun before it.
     assert event.earliest is None
-    assert event.says == "hq-core's ethernet-1/1 counted 7 input errors in 2 polls"
+    # A run goes on until 5 minutes pass without errors, so it says when they were last counted.
+    assert event.says == "hq-core's ethernet-1/1 counted 7 input errors in 2 polls, the last of them less than a minute ago"
+    # Then none for nearly 5 minutes: the run goes on, and says it hasn't counted any lately.
+    quiet = polls(13, in_errors=[0, 3, 3, 7] + [7] * 9)
+    [later] = port_events("hq-core", "ethernet-1/1", quiet, since=-1, now=375, longest=LONGEST)
+    assert later.ended is None and later.says.endswith(" in 2 polls, the last of them 5 minutes ago")
 
 
 def test_input_errors_say_what_else_the_platform_counts_among_them_where_that_is_known() -> None:
@@ -127,12 +132,12 @@ def test_input_errors_say_what_else_the_platform_counts_among_them_where_that_is
     include = "the packets it had no route for"
     [event] = port_events("hq-core", "ethernet-1/1", twice, since=-1, now=120, longest=LONGEST, include=include)
     assert event.says == (
-        "hq-core's ethernet-1/1 counted 7 input errors in 2 polls; hq-core counts the packets it had no route for among "
-        "its input errors, not only damaged packets"
+        "hq-core's ethernet-1/1 counted 7 input errors in 2 polls, the last of them less than a minute ago; hq-core "
+        "counts the packets it had no route for among its input errors, not only damaged packets"
     )
     sent = polls(5, out_errors=[0, 3, 3, 7, 7])
     [out] = port_events("hq-core", "ethernet-1/1", sent, since=-1, now=120, longest=LONGEST, include=include)
-    assert out.says == "hq-core's ethernet-1/1 counted 7 output errors in 2 polls"
+    assert out.says == "hq-core's ethernet-1/1 counted 7 output errors in 2 polls, the last of them less than a minute ago"
 
 
 def test_output_errors_that_are_the_queues_drops_are_not_errors() -> None:

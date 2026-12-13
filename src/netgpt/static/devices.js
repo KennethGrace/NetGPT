@@ -7,8 +7,9 @@
 // and the camera fits the drawing beside whichever is open. Each device's name is a
 // mention (threads.js), so pointing at it runs a thread to the device on the map, and
 // choosing a row selects the device, whose inspector says the same facts and leads
-// back to the list. A device NetGPT couldn't read says why. Device data reaches the
-// page only as text.
+// back to the list. A device NetGPT couldn't read says why. Where NetGPT polls, the
+// card opens with what is going on in the network (events.js), as the model's list of
+// the devices does. Device data reaches the page only as text.
 
 // How long a device has been up, and since when, in words. Pure, so tests/page checks them.
 const netuptime = (() => {
@@ -40,7 +41,9 @@ const netdevices = (() => {
   const card = document.getElementById("devices-card");
   const button = document.getElementById("map-devices");
   const stage = document.getElementById("stage");
-  let listed = null; // /api/v1/devices's latest answer: {events, items, errors, changes}; the card doesn't show the events yet
+  // /api/v1/devices's latest answer: {events, items, errors, changes}. The card's events are events.js's, read as
+  // records, so they can be placed on the map.
+  let listed = null;
   let reading = null;
 
   function html(tag, className, text) {
@@ -78,7 +81,7 @@ const netdevices = (() => {
     });
     const count = listed ? listed.items.length : 0;
     head.append(html("h3", "", "Devices"), html("span", "eyebrow", count === 1 ? "1 device" : `${count} devices`), close);
-    card.append(head);
+    card.append(head, netevents.section());
     if (!listed) {
       card.append(html("p", "hint", "Reading the devices…"));
       return;

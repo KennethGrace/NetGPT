@@ -823,6 +823,8 @@ async function load() {
   // What each device says about itself, for its inspector and the devices' card: read beside the network, not after
   // it, since a device that doesn't answer holds the network up longer than the list.
   netdevices.read();
+  // What is going on, to mark on the map when it is drawn.
+  netevents.read();
   // The whole network first, so the conversation's names have something to be tied to.
   if (!showingNetwork && !shown) await showNetwork(layer);
   conversation.replaceChildren();

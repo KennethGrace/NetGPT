@@ -40,6 +40,11 @@
 // link or a device charts its ports. Like the pins, the traffic is the viewer's
 // to hide.
 //
+// What is going on in the network (events.js) is marked where it is: a warning beside
+// the name of each device something goes on at (a cable's loss at both its ends), and
+// the link at each port it names drawn in the warning color, with its ports named. A
+// view of the network as it was isn't marked, since the events are now's.
+//
 // Device data reaches the map only as text: through textContent and attributes.
 
 const netmap = (() => {
@@ -127,6 +132,7 @@ const netmap = (() => {
   let errorMinutes = 5; // how far back the errors on the map go, as the server says
   let trafficAsked = 0;
   let trafficAt = 0;
+  let happening = []; // the events going on (events.js), marked where they are
   let spotted = new Set(); // what the conversation points at
   let read = new Set(); // the devices a tool call is reading
   let mentioned = new Set(); // what the latest answer names
@@ -237,7 +243,10 @@ const netmap = (() => {
     if (data.kind === "device" && data.role) group.append(shape("text", { class: "glyph", dy: "0.35em" }, data.role[0].toUpperCase()));
     const hop = shape("g", { class: "hop" });
     hop.append(shape("circle", { r: 8 }), shape("text", { dy: "0.35em" }));
-    group.append(shape("text", { class: "label" }, data.label), shape("text", { class: "note" }), hop, shape("circle", { class: "pin", r: 4 }));
+    // The name, and room after it for a warning when something goes on at the node.
+    const label = shape("text", { class: "label" }, data.label);
+    label.append(shape("tspan", { class: "flag" }));
+    group.append(label, shape("text", { class: "note" }), hop, shape("circle", { class: "pin", r: 4 }));
     nodeLayer.append(group);
     return group;
   }
@@ -457,6 +466,7 @@ const netmap = (() => {
     // What is linked to something the conversation points at stays half lit: its relationships.
     // On a crowded map, what is linked to the node under the pointer is named too.
     const beside = new Set();
+    const eventful = new Set(current?.at == null ? happening.flatMap(involved) : []);
     const lights = new Set(spotted);
     if (hovered && nodes.has(hovered) && crowded()) lights.add(hovered);
     for (const link of links) {
@@ -475,6 +485,7 @@ const netmap = (() => {
           node.emphasis,
           node.lit && "lit",
           node.trouble && "trouble",
+          eventful.has(node.id) && "eventful",
           data.error && "failed",
           data.kind === "subnet" && areaClass(data.areas),
           isPinned(node) && "pinned",
@@ -503,6 +514,7 @@ const netmap = (() => {
       for (const ring of element.querySelectorAll(".halo, .ripple")) ring.setAttribute("r", reach(node) + 5);
       // Labels go to the right: in a tiered drawing, links mostly leave a node up or down.
       const label = element.querySelector(".label");
+      label.querySelector(".flag").textContent = eventful.has(node.id) ? " ⚠" : "";
       label.setAttribute("x", reach(node) + 7);
       label.setAttribute("dy", "0.35em");
       const note = element.querySelector(".note");
@@ -521,6 +533,7 @@ const netmap = (() => {
           "link",
           link.emphasis,
           link.lit && "lit",
+          eventful.has(link.id) && "eventful",
           link.data.one_sided && "one-sided",
           link.data.problems && link.data.problems.length && "problem",
           areaClass([...new Set([link.data.a.area, link.data.b.area].filter(Boolean))]),
@@ -1050,6 +1063,35 @@ const netmap = (() => {
     if (current && polling && trafficShown && !stage.hidden && Date.now() - trafficAsked >= pollEvery * 1000) refreshTraffic();
   }, 5000);
 
+  // ---- What is going on (events.js)
+
+  function involved(event) {
+    // What an event is about on the map as drawn: the link at each port it names, then its device, and for a cable's
+    // loss the far end's too.
+    const ends = [[event.device, event.interface]];
+    if (event.far_end) {
+      const colon = event.far_end.indexOf(":");
+      ends.push([event.far_end.slice(0, colon), event.far_end.slice(colon + 1)]);
+    }
+    const found = new Set();
+    for (const [device, port] of ends) {
+      if (!port) continue;
+      for (const link of links) {
+        const at = (end) => end.node === device && end.interface && portOf(end.interface) === portOf(port);
+        if (at(link.data.a) || at(link.data.b)) found.add(link.id);
+      }
+    }
+    for (const [device] of ends) if (nodes.has(device)) found.add(device);
+    return [...found];
+  }
+
+  function events(going) {
+    happening = going;
+    if (current) restyle();
+  }
+
+  const every = () => pollEvery;
+
   // ---- Pinning
 
   const isPinned = (node) => node.fx != null;
@@ -1352,5 +1394,8 @@ const netmap = (() => {
 
   const view = () => current;
 
-  return { show, clear, focusOn, anchor, spotlight, reading, mention, shows, on, select: inspect, thumbnail, view, past, reaim };
+  return {
+    show, clear, focusOn, anchor, spotlight, reading, mention, shows, on, select: inspect, thumbnail, view, past, reaim,
+    events, involved, every,
+  };
 })();

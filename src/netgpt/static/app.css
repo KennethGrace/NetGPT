@@ -643,6 +643,9 @@ code .mention { margin: 0; }
 #map-traffic[aria-pressed="true"] { background: var(--load-2); color: #fff; }
 #map-devices { font-size: 13px; box-shadow: 0 1px 2px rgba(var(--shadow), 0.18); border: 0; background: var(--paper); }
 #map-devices[aria-expanded="true"] { background: var(--ink); color: var(--paper); }
+#map-devices .flag { color: var(--warn); font-weight: 700; }
+#map-devices .flag:not(:empty) { margin-left: 6px; }
+#map-devices[aria-expanded="true"] .flag { color: inherit; }
 
 #map-hint {
   position: absolute;
@@ -749,6 +752,17 @@ code .mention { margin: 0; }
 #devices-card .failed { color: var(--critical); }
 #devices-card .remark { margin: 8px 0 0; color: var(--pencil); font-style: italic; overflow-wrap: anywhere; }
 #devices-card .hint { margin: 4px 0; color: var(--muted); }
+/* What is going on, before the devices: each event a sentence, and when under it. */
+#devices-card .events:not(:empty) { margin: 0 0 10px; padding-bottom: 4px; border-bottom: 1px solid var(--hairline); }
+#devices-card .events .eyebrow { color: var(--muted); margin-bottom: 2px; }
+#devices-card .event { padding: 5px 0; cursor: pointer; overflow-wrap: anywhere; }
+#devices-card .event + .event { border-top: 1px solid var(--hairline); }
+#devices-card .event:hover { background: color-mix(in oklab, var(--warn) 7%, transparent); }
+#devices-card .event p { margin: 0; }
+#devices-card .event.over .says { color: var(--ink-2); }
+#devices-card .events .flag, #map-inspector .events .flag { color: var(--warn); font-weight: 700; }
+#devices-card .events .when, #map-inspector .events .when { margin: 1px 0 0; font-size: 11.5px; color: var(--muted); }
+#map-inspector .events .says { margin: 8px 0 0; }
 
 /* ---- The map's drawing */
 
@@ -773,6 +787,8 @@ code .mention { margin: 0; }
 #map-graph .kind-subnet.area-2 .body { stroke: var(--area-2); }
 #map-graph .kind-subnet.area-3 .body { stroke: var(--area-3); }
 #map-graph .hit { stroke: transparent; stroke-width: 14; cursor: pointer; }
+/* Something going on at a port: after the areas, so it shows in any of them, and before a problem, which says more. */
+#map-graph .link.eventful .wire { stroke: var(--warn); stroke-width: 3; }
 #map-graph .link.one-sided .wire { stroke: var(--warn); stroke-dasharray: 6 4; }
 #map-graph .link.problem .wire { stroke: var(--critical); stroke-dasharray: 6 4; stroke-width: 3; }
 #map-graph .link.management .wire { stroke-dasharray: 2 4; }
@@ -782,14 +798,15 @@ code .mention { margin: 0; }
 #map-graph .port.network.beside { text-anchor: start; }
 #map-graph .note { font: italic 12.5px var(--font-text); fill: var(--pencil); text-anchor: middle; }
 #map-graph .port .flag { fill: var(--warn); font-weight: 700; }
-#map-graph .link .port.flagged { visibility: visible; }
+#map-graph .link .port.flagged, #map-graph .link.eventful .port:not(.network) { visibility: visible; }
+#map-graph .node .label .flag { fill: var(--warn); font-weight: 700; }
 #map-graph .rate { font: 10px var(--font-mono); fill: var(--ink); font-variant-numeric: tabular-nums; visibility: hidden; }
 #map-graph .link.focus .rate { visibility: visible; }
 #map-graph .link .rate.lossy { visibility: visible; fill: var(--warn); font-weight: 700; }
 /* A crowded map: names, ports, and rates only on what stands out, and on what the pointer is on. */
 #map-graph.crowded .node.focus:not(.kind-device):not(.lit):not(.spot):not(.selected):not(.hovered):not(.beside) .label { display: none; }
-#map-graph.overview .link:not(.spot):not(.selected):not(.hovered):not(.beside) .port:not(.flagged):not(.network),
-#map-graph.crowded .link:not(.lit):not(.spot):not(.selected):not(.hovered) .port:not(.flagged),
+#map-graph.overview .link:not(.spot):not(.selected):not(.hovered):not(.beside):not(.eventful) .port:not(.flagged):not(.network),
+#map-graph.crowded .link:not(.lit):not(.spot):not(.selected):not(.hovered):not(.eventful) .port:not(.flagged),
 #map-graph.crowded .link:not(.lit):not(.spot):not(.selected):not(.hovered) .rate:not(.lossy) { visibility: hidden; }
 
 /* Traffic lanes: one per direction, colored by share of port speed from a one-hue ramp,

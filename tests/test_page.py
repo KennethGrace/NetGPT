@@ -1,8 +1,8 @@
 """
 Tests for the page's own logic, in JavaScript: the registry's names and tones
-(tests/page/registry_test.js), and how the devices' card says how long a device has
-been up (devices_test.js), run with Node's test runner. Skipped where Node isn't
-installed.
+(tests/page/registry_test.js), how the devices' card says how long a device has been
+up (devices_test.js), and which events are told and when each began and ended
+(events_test.js), run with Node's test runner. Skipped where Node isn't installed.
 """
 
 from __future__ import annotations
