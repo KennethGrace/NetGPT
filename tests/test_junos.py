@@ -10,6 +10,7 @@ after it came up.
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -41,6 +42,27 @@ def junos(device: str, session: NetconfReplay | Scripted | None = None) -> tuple
     session = session or NetconfReplay(device)
     info = Device(name=device, host="192.0.2.1", platform="juniper_junos", credentials="lab")
     return JunosPlatform(info, Credentials(username="netgpt", password_env="UNUSED"), session=session), session
+
+
+async def test_a_switch_says_what_it_is_and_when_it_started() -> None:
+    # Recorded from vJunos-switch, which is an EX9214 to Junos.
+    platform, session = junos("vjunos")
+    [system] = await platform.system()
+    assert session.asked == ["<get-software-information/>", "<get-system-uptime-information/>", "<get-chassis-inventory/>"]
+    assert (system.hostname, system.model, system.os, system.version, system.serial) == (
+        "vjunos", "EX9214", "Junos", "23.2R1.14", "SERIAL"
+    )
+    # From the seconds Junos gives beside each time, on its own clock.
+    assert (system.booted, system.uptime_seconds) == (datetime(2026, 12, 12, 5, 24, 25, tzinfo=UTC), 67080)
+
+
+async def test_junos_evolved_is_told_from_junos() -> None:
+    # Recorded from vJunosEvolved, a PTX router: its software lists the Yocto Linux beneath it.
+    [system] = await junos("vevo")[0].system()
+    assert (system.model, system.os, system.version) == (
+        "JNP10001-36MR [PTX10001-36MR]", "Junos Evolved", "26.2R1.7-EVOI20260619095247-evo-builder-1"
+    )
+    assert system.booted == datetime(2026, 12, 12, 6, 46, 16, tzinfo=UTC)
 
 
 async def test_lldp_names_each_neighbor_s_port_from_that_port_s_detail() -> None:

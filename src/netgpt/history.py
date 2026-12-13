@@ -30,18 +30,23 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 # The tables the poller reads every poll and the store keeps when they change. interfaces comes before routes,
-# since the network instances whose routes are read are the ones the interfaces are in.
-HISTORY: tuple[str, ...] = ("lldp_neighbors", "interfaces", "routes", "ospf_neighbors", "ospf_interfaces", "bgp_sessions")
+# since the network instances whose routes are read are the ones the interfaces are in. system is what each device
+# says about itself: its model and version, and when it started, so a restart or an upgrade is a change.
+HISTORY: tuple[str, ...] = (
+    "lldp_neighbors", "interfaces", "routes", "ospf_neighbors", "ospf_interfaces", "bgp_sessions", "system"
+)
 
 # The --no-history option, for netgpt-mcp, netgpt-chat, and netgpt-engine.
 HISTORY_HELP = (
     "Read no tables while polling. By default each poll reads every device's LLDP neighbors, interfaces, routes, OSPF, "
-    "and BGP beside its counters, and the store keeps each table again whenever it changes, so NetGPT can say what "
+    "BGP, and what it says about itself (its model, version, and when it started) beside its counters, and the store keeps each table again whenever it changes, so NetGPT can say what "
     "changed and when."
 )
 
 # Fields that change on every read with nothing happening, so they are left out of what is kept and compared.
-VOLATILE: dict[str, frozenset[str]] = {"ospf_neighbors": frozenset({"dead_seconds", "uptime_seconds"})}
+VOLATILE: dict[str, frozenset[str]] = {
+    "ospf_neighbors": frozenset({"dead_seconds", "uptime_seconds"}), "system": frozenset({"uptime_seconds"}),
+}
 
 # What names a row in each table, within one device's: a row whose name is in both snapshots changed if any other
 # field did, where one whose name is only in one came or went. A table not named here is named by its whole row.
@@ -51,6 +56,8 @@ KEYS: dict[str, tuple[str, ...]] = {
     "ospf_neighbors": ("network_instance", "interface", "router_id"),
     "ospf_interfaces": ("network_instance", "interface"),
     "bgp_sessions": ("network_instance", "peer_address"),
+    # One row a device, which changes rather than coming and going.
+    "system": ("device",),
 }
 
 # How far back a table's answer says what changed in its rows: back past the start of a problem someone is
@@ -321,6 +328,8 @@ def row_name(table: str, row: Row) -> str:
         return f"OSPF interface {row.get('interface')}{within}"
     if table == "bgp_sessions":
         return f"BGP session with {row.get('peer_address')}{within}"
+    if table == "system":
+        return "system"
     return canonical(row)
 
 
@@ -335,6 +344,8 @@ def state_of(table: str, row: Row) -> str:
     if table == "interfaces":
         addresses = ", ".join(row.get("addresses") or [])
         return f"{row.get('oper_state') or 'state unknown'}" + (f", {addresses}" if addresses else "")
+    if table == "system":
+        return " ".join(str(part) for part in (row.get("os"), row.get("version")) if part)
     return ""
 
 

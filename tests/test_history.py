@@ -6,6 +6,7 @@ tells one read from another, and how two snapshots of a table differ.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import UTC, datetime
 
 import pytest
 from pydantic import BaseModel
@@ -14,7 +15,7 @@ from netgpt.history import (
     Changes, HistoryGap, MomentError, Snapshot, ago, change_lines, changes_in, clock, describe_changes, differences, digest,
     moment, stable,
 )
-from netgpt.primitives import Interface, LldpNeighbor, NextHop, OspfInterface, OspfNeighbor, Route
+from netgpt.primitives import Interface, LldpNeighbor, NextHop, OspfInterface, OspfNeighbor, Route, SystemInfo
 
 
 def route(prefix: str, protocol: str = "ospfv2", via: str | list[str] = "10.0.0.1", metric: int = 10) -> Route:
@@ -180,6 +181,27 @@ def test_each_kind_of_change_is_told_in_a_sentence() -> None:
         "ops-core's OSPF interface ethernet-1/2.0 changed: authentication from none to md5; keychain from none to ospf-key",
         "hq-core's ospfv2 route to 10.2.0.0/24 changed: next_hops from via 10.0.0.1 to via 10.0.0.5 on ethernet-1/2.0; "
         "metric from 10 to 30",
+    ]
+
+
+def test_a_device_s_uptime_counting_is_no_change_but_a_restart_or_an_upgrade_is() -> None:
+    def system(booted: datetime, uptime: int, version: str = "v25.10.5") -> SystemInfo:
+        return SystemInfo(device="hq-core", hostname="hq-core", model="7220 IXR-D2L", os="SR Linux", version=version,
+                          booted=booted, uptime_seconds=uptime)
+
+    started, restarted = datetime(2026, 12, 1, tzinfo=UTC), datetime(2026, 12, 12, 6, 21, 19, tzinfo=UTC)
+    assert digest(stable("system", [system(started, 3600)])) == digest(stable("system", [system(started, 3630)]))
+    [row] = stable("system", [system(started, 3600)])
+    assert "uptime_seconds" not in row and row["booted"] == "2026-12-01T00:00:00Z"
+    snapshots = [
+        snapshot("system", 0, 30, [system(started, 3600)]),
+        snapshot("system", 60, 60, [system(restarted, 40, version="v25.10.6")]),
+    ]
+    found, _ = changes_in(snapshots, since=0)
+    # One row a device, so it changed rather than going and coming.
+    assert [change.says for change in found] == [
+        "hq-core's system changed: version from v25.10.5 to v25.10.6; booted from 2026-12-01T00:00:00Z to "
+        "2026-12-12T06:21:19Z"
     ]
 
 

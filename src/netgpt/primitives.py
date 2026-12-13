@@ -9,6 +9,7 @@ devices can be merged into one picture of the network.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Generic, Literal, TypeVar
 
 from pydantic import BaseModel, Field
@@ -18,6 +19,19 @@ from netgpt.history import RECENT_CHANGES
 PrimitiveT = TypeVar("PrimitiveT", bound=BaseModel)
 
 
+class SystemInfo(BaseModel):
+    """What a device says about itself: the name it goes by, its hardware, its software, and when it last started."""
+
+    device: str
+    hostname: str | None = Field(None, description="The name the device calls itself, which can differ from the inventory's.")
+    model: str | None = Field(None, description="The hardware model, as the vendor names it: 7220 IXR-D2L, EX9214, N9K-C9396PX.")
+    os: str | None = Field(None, description="The operating system: SR Linux, Junos, Junos Evolved, or NX-OS.")
+    version: str | None = Field(None, description="The operating system's version, as the device writes it.")
+    serial: str | None = Field(None, description="The chassis serial number.")
+    booted: datetime | None = Field(None, description="When the device last started, on UTC's clock, as its own clock tells it.")
+    uptime_seconds: int | None = Field(None, description="How long it had been up at the moment of the answer.")
+
+
 class DeviceInfo(BaseModel):
     """A device in the inventory, as the model is allowed to see it (no credentials)."""
 
@@ -25,6 +39,10 @@ class DeviceInfo(BaseModel):
     platform: str
     host: str
     role: str | None = None
+    system: SystemInfo | None = Field(
+        None, description="What the device says about itself, as NetGPT last read it: none when that isn't known, and why is "
+        "in the answer's errors."
+    )
 
 
 class DeviceError(BaseModel):

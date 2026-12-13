@@ -58,5 +58,17 @@
  "show bogus": {
   "file": "15-show-bogus.txt",
   "status": 16
+ },
+ "show inventory | json": {
+  "file": "16-show-inventory-json.txt",
+  "status": 0
+ },
+ "show version | json": {
+  "file": "17-show-version-json.txt",
+  "status": 0
+ },
+ "show system uptime | json": {
+  "file": "18-show-system-uptime-json.txt",
+  "status": 0
  }
 }

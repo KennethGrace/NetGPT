@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from datetime import datetime
 from typing import Any, NamedTuple
 
 import httpx
@@ -29,6 +30,7 @@ from netgpt.primitives import (
     PingResult,
     QueueCounters,
     Route,
+    SystemInfo,
 )
 
 # Seconds to wait for a JSON-RPC answer.
@@ -60,6 +62,8 @@ QUEUE_PATHS = [
 ]
 # Every OSPF instance's interfaces, with their neighbors, and its router ID. Narrow paths, so the link-state
 # database stays on the device.
+# What the router says about itself, in one get: its name, its software and when it started, and its chassis.
+SYSTEM_PATHS = ["/system/name", "/system/information", "/platform/chassis"]
 OSPF_PATHS = [
     "/network-instance[name=*]/protocols/ospf/instance[name=*]/area[area-id=*]/interface[interface-name=*]",
     "/network-instance[name=*]/protocols/ospf/instance[name=*]/router-id",
@@ -143,6 +147,16 @@ def next_hop(hop: dict[str, Any], protocol: str) -> NextHop:
         return NextHop(action=action)
     address = None if protocol == "local" else hop.get("ip-address")
     return NextHop(address=address, interface=hop.get("subinterface"))
+
+
+def moment(value: Any) -> datetime | None:
+    """A timestamp SR Linux reports (2026-12-12T06:21:19.671Z), to the second, or None if it reported none."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value).replace(microsecond=0)
+    except ValueError:
+        return None
 
 
 def router_or_none(value: Any) -> str | None:
@@ -248,6 +262,23 @@ class SRLinuxPlatform(Platform):
     async def _run_checked_cli(self, command: str) -> str:
         result = await self._rpc("cli", {"commands": [command], "output-format": "text"})
         return "".join(str(item) for item in result)
+
+    async def system(self) -> list[SystemInfo]:
+        name, information, chassis = await self._get_states(SYSTEM_PATHS)
+        booted, now = moment(information.get("last-booted")), moment(information.get("current-datetime"))
+        return [
+            SystemInfo(
+                device=self.device.name,
+                hostname=name.get("host-name"),
+                model=chassis.get("type"),
+                os="SR Linux",
+                version=information.get("version"),
+                serial=chassis.get("serial-number"),
+                booted=booted,
+                # From the router's own clock, so the uptime is right however far NetGPT's clock is from it.
+                uptime_seconds=int((now - booted).total_seconds()) if booted and now else None,
+            )
+        ]
 
     async def lldp_neighbors(self) -> list[LldpNeighbor]:
         lldp = await self._get_state("/system/lldp")

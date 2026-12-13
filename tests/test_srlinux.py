@@ -6,6 +6,8 @@ parsers are checked against real device output rather than against assumptions.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import httpx
 import pytest
 
@@ -122,6 +124,21 @@ async def test_a_poll_reads_the_ports_and_their_output_queues_in_one_call() -> N
         dropped = sum(queue.dropped_packets for queue in queues if queue.interface == port.interface)
         assert port.out_errors == dropped
     assert SRLinuxPlatform.queue_drops_counted_in == "out_errors"
+
+
+@pytest.mark.anyio
+async def test_a_router_says_what_it_is_and_when_it_started_in_one_call() -> None:
+    # Recorded from the WAN lab's hq-core.
+    platform, requests = leaf1({"/system/name": "wan/hq-core/system.json"}, name="hq-core")
+    async with platform:
+        [system] = await platform.system()
+    assert len(requests) == 1  # its name, its software, and its chassis
+    assert (system.device, system.hostname, system.model, system.os, system.version, system.serial) == (
+        "hq-core", "hq-core", "7220 IXR-D2L", "SR Linux", "v25.10.5-111-g6fbddec84ef", "Sim Serial No."
+    )
+    assert system.booted == datetime(2026, 12, 12, 6, 21, 19, tzinfo=UTC)
+    # Up from 06:21:19 to 00:01:43 the next day, by the router's own clock.
+    assert system.uptime_seconds == 17 * 3600 + 40 * 60 + 24
 
 
 @pytest.mark.anyio

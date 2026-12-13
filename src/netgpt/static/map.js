@@ -49,6 +49,8 @@ const netmap = (() => {
   const heading = document.getElementById("map-title");
   const source = document.getElementById("map-source");
   const inspector = document.getElementById("map-inspector");
+  // The devices' card (devices.js), which takes the inspector's place when it is open.
+  const devicesCard = document.getElementById("devices-card");
   const hint = document.getElementById("map-hint");
   const mapHead = document.getElementById("map-head");
   const narrowScreen = matchMedia("(max-width: 999px)");
@@ -601,13 +603,14 @@ const netmap = (() => {
       bottom = Math.max(bottom, node.y + node.radius + 30);
     }
     // The drawing goes in the part of the table nothing covers: under the title, above the
-    // legend, and beside the inspector's card. A small network isn't blown up past its own
-    // size, so text stays the size it was set in.
+    // legend, and beside the inspector's card (or the devices', in its place). A small network
+    // isn't blown up past its own size, so text stays the size it was set in.
     const box = svg.getBoundingClientRect();
     const [screenWidth, screenHeight] = [box.width || 800, box.height || 600];
     const above = Math.max(0, mapHead.getBoundingClientRect().bottom - box.top + 8);
-    const below = inspector.hidden && hint.childElementCount ? Math.max(16, box.bottom - hint.getBoundingClientRect().top + 8) : 16;
-    const beside = inspector.hidden || narrowScreen.matches ? 0 : inspector.offsetWidth + 36;
+    const card = !inspector.hidden ? inspector : devicesCard && !devicesCard.hidden ? devicesCard : null;
+    const below = !card && hint.childElementCount ? Math.max(16, box.bottom - hint.getBoundingClientRect().top + 8) : 16;
+    const beside = !card || narrowScreen.matches ? 0 : card.offsetWidth + 36;
     const [roomWidth, roomHeight] = [Math.max(screenWidth - beside, screenWidth * 0.45), Math.max(screenHeight - above - below, 160)];
     const scale = Math.min(roomWidth / (right - left), roomHeight / (bottom - top), MAX_ZOOM);
     const [width, height] = [screenWidth / scale, screenHeight / scale];
@@ -1349,5 +1352,5 @@ const netmap = (() => {
 
   const view = () => current;
 
-  return { show, clear, focusOn, anchor, spotlight, reading, mention, shows, on, select: inspect, thumbnail, view, past };
+  return { show, clear, focusOn, anchor, spotlight, reading, mention, shows, on, select: inspect, thumbnail, view, past, reaim };
 })();

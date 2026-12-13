@@ -37,7 +37,7 @@ TOKEN = "correct-horse-battery-staple"
 # Each tool, called so that it answers on the fake platform, and the record it answers with: one record, a list of
 # them (which MCP sends under "result"), a collection (items and errors), or a table (a collection, and its changes).
 CALLS: dict[str, tuple[dict[str, Any], str, str]] = {
-    "list_devices": ({}, "DeviceInfo", "list"),
+    "list_devices": ({}, "DeviceInfo", "table"),
     "show": ({"device": "leaf1", "command": "show version"}, "CommandOutput", "one"),
     "lldp_neighbors": ({}, "LldpNeighbor", "table"),
     "interfaces": ({}, "Interface", "table"),

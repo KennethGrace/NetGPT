@@ -1,0 +1,42 @@
+<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" xmlns:junos="http://xml.juniper.net/junos/23.2R1.14/junos" message-id="3">
+<chassis-inventory xmlns="http://xml.juniper.net/junos/23.2R0/junos-chassis">
+<chassis junos:style="inventory">
+<name>Chassis</name>
+<serial-number>SERIAL</serial-number>
+<description>EX9214</description>
+<chassis-module>
+<name>Midplane</name>
+</chassis-module>
+<chassis-module>
+<name>Routing Engine 0</name>
+<description>RE-VMX</description>
+</chassis-module>
+<chassis-module>
+<name>CB 0</name>
+<description>VMX SCB</description>
+</chassis-module>
+<chassis-module>
+<name>FPC 0</name>
+<part-number>BUILTIN</part-number>
+<serial-number>SERIAL</serial-number>
+<description>Virtual FPC</description>
+<chassis-sub-module>
+<name>CPU</name>
+<version>Rev. 1.0</version>
+<part-number>RIOT-LITE</part-number>
+<serial-number>SERIAL</serial-number>
+</chassis-sub-module>
+<chassis-sub-module>
+<name>MIC 0</name>
+<description>Virtual</description>
+<chassis-sub-sub-module>
+<name>PIC 0</name>
+<part-number>BUILTIN</part-number>
+<serial-number>SERIAL</serial-number>
+<description>Virtual</description>
+</chassis-sub-sub-module>
+</chassis-sub-module>
+</chassis-module>
+</chassis>
+</chassis-inventory>
+</rpc-reply>

@@ -30,6 +30,7 @@ from netgpt.primitives import (
     PingResult,
     QueueCounters,
     Route,
+    SystemInfo,
 )
 
 
@@ -104,6 +105,14 @@ class Platform(ABC):
 
     def _unsupported(self, query: str) -> UnsupportedError:
         return UnsupportedError(f"{self.device.platform} does not support {query} yet.")
+
+    async def system(self) -> list[SystemInfo]:
+        """
+        Return what the device says about itself: its hostname, hardware model, software
+        version, serial number, and when it last started. One row, as a list like every
+        table's, so the poller and the history take it as they take the others.
+        """
+        raise self._unsupported("system information")
 
     async def lldp_neighbors(self) -> list[LldpNeighbor]:
         """Return the device's LLDP adjacencies."""

@@ -48,7 +48,7 @@ from netgpt.guard import GuardError
 from netgpt.inventory import InventoryError
 from netgpt.platforms import PlatformError
 from netgpt.platforms.base import UnsupportedError
-from netgpt.primitives import Collection, DeviceInfo, PingResult
+from netgpt.primitives import Collection, PingResult
 from netgpt.roles import asking
 from netgpt.statistics import MAX_CHART_PORTS, ChartError, Metric, Traffic
 from netgpt.store import StoreError
@@ -189,6 +189,7 @@ class SweepBody(Query):
 TABLES: dict[str, Table] = {
     "lldp_neighbors": "lldp_neighbors", "interfaces": "interfaces", "mac_table": "mac_table", "arp_table": "arp_table",
     "routes": "routes", "bgp_sessions": "bgp_sessions", "ospf_neighbors": "ospf_neighbors", "ospf_interfaces": "ospf_interfaces",
+    "system": "system",
 }
 # What each table takes besides device: the engine's own parameters, so they pass straight through.
 TABLE_QUERIES: dict[str, type[TableQuery]] = {
@@ -313,7 +314,7 @@ def build_api(engine: Engine, access: str | Access, shared: SharedReads | None =
 
     async def devices(request: Request, engine: Engine) -> BaseModel:
         parse(Query, request)
-        return Collection[DeviceInfo](items=engine.devices())
+        return await engine.described()
 
     async def topology(request: Request, engine: Engine) -> BaseModel:
         asked = parse(FocusedQuery, request)

@@ -33,7 +33,7 @@ BEARER = {"Authorization": f"Bearer {TOKEN}"}
 
 # Each route, asked so that it answers on the fake platform, and the record it answers with.
 ROUTES: dict[str, tuple[dict[str, Any], str, str]] = {
-    "/devices": ({}, "DeviceInfo", "collection"),
+    "/devices": ({}, "DeviceInfo", "table"),
     "/topology": ({"layer": "l3"}, "Topology", "one"),
     "/path": ({"source": "198.51.100.11", "destination": "203.0.113.5"}, "ForwardingPath", "one"),
     "/view": ({"focus": "198.51.100.11", "source": "198.51.100.11", "destination": "203.0.113.5"}, "View", "one"),
@@ -50,7 +50,7 @@ READS = "The reads (GET) are devices, topology, path, view, tables/{table}, traf
 # Each table, by its route, and the record its rows are.
 TABLE_RECORDS = {
     "lldp_neighbors": "LldpNeighbor", "interfaces": "Interface", "mac_table": "MacEntry", "arp_table": "ArpEntry",
-    "routes": "Route", "bgp_sessions": "BgpSession", "ospf_neighbors": "OspfNeighbor",
+    "routes": "Route", "bgp_sessions": "BgpSession", "ospf_neighbors": "OspfNeighbor", "system": "SystemInfo",
 }
 
 

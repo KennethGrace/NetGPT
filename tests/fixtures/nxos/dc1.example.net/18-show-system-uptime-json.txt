@@ -1,0 +1,15 @@
+{
+ "sys_st_time": "Sat Mar 28 22:50:52 2026",
+ "sys_up_days": 259,
+ "sys_up_hrs": 1,
+ "sys_up_mins": 0,
+ "sys_up_secs": 54,
+ "kn_up_days": 259,
+ "kn_up_hrs": 1,
+ "kn_up_mins": 28,
+ "kn_up_secs": 22,
+ "as_up_days": 259,
+ "as_up_hrs": 1,
+ "as_up_mins": 0,
+ "as_up_secs": 54
+}

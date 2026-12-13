@@ -13,6 +13,7 @@
   <script src="map.js" defer></script>
   <script src="chart.js" defer></script>
   <script src="threads.js" defer></script>
+  <script src="devices.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -56,9 +57,11 @@
           <button type="button" data-layer="ospf" title="OSPF's adjacencies, areas, and costs">OSPF</button>
         </div>
         <button id="map-traffic" type="button" aria-pressed="true" title="Show or hide each link's traffic" hidden>Traffic</button>
+        <button id="map-devices" type="button" aria-expanded="false" aria-controls="devices-card" title="What each device is, what it runs, and how long it has been up" hidden>Devices</button>
       </div>
     </div>
     <aside id="map-inspector" class="card" aria-label="Selected on the map" hidden></aside>
+    <aside id="devices-card" class="card" aria-label="The devices" hidden></aside>
     <p id="map-hint"></p>
   </div>
 

@@ -1,0 +1,37 @@
+{
+ "result": [
+  {
+   "host-name": "hq-dc"
+  },
+  {
+   "description": "SRLinux-v25.10.5-111-g6fbddec84ef 7220 IXR-D2L Copyright (c) 2000-2026 Nokia. Kernel 6.8.0-155-generic #155-Ubuntu SMP PREEMPT_DYNAMIC Wed Dec  2 12:32:28 UTC 2026",
+   "current-datetime": "2026-12-13T00:01:44.012Z",
+   "last-booted": "2026-12-12T06:21:17.957Z",
+   "version": "v25.10.5-111-g6fbddec84ef"
+  },
+  {
+   "type": "7220 IXR-D2L",
+   "last-boot-type": "normal",
+   "hw-mac-address": "1A:12:03:FF:00:00",
+   "slots": 1,
+   "oper-state": "up",
+   "last-booted": "2026-12-12T06:21:17.957Z",
+   "last-change": "2026-12-12T06:21:17.957Z",
+   "part-number": "Sim Part No.",
+   "removable": false,
+   "clei-code": "Sim CLEI",
+   "serial-number": "Sim Serial No.",
+   "environment": {
+    "orientation": "horizontal"
+   },
+   "power": {
+    "total": {}
+   },
+   "srl_nokia-platform-healthz:healthz": {
+    "status": "healthy"
+   }
+  }
+ ],
+ "id": 1,
+ "jsonrpc": "2.0"
+}

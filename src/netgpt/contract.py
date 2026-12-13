@@ -41,6 +41,7 @@ from netgpt.primitives import (
     OspfNeighbor,
     PingResult,
     Route,
+    SystemInfo,
 )
 from netgpt.statistics import Chart, Traffic
 from netgpt.topology import Topology
@@ -58,7 +59,7 @@ HISTORY: tuple[type[BaseModel], ...] = (Changes,)
 REFUSALS: tuple[type[BaseModel], ...] = (Refusal,)
 # What the tools return, by layer, as netgpt.primitives groups them.
 PRIMITIVES: tuple[type[BaseModel], ...] = (
-    DeviceInfo, DeviceError, CommandOutput, LldpNeighbor, Interface, InterfaceTraffic, MacEntry, ArpEntry, Route,
+    DeviceInfo, SystemInfo, DeviceError, CommandOutput, LldpNeighbor, Interface, InterfaceTraffic, MacEntry, ArpEntry, Route,
     BgpSession, OspfInterface, OspfInterfaces, OspfNeighbor, PingResult,
 )
 RECORDS = VIEWS + STATISTICS + HISTORY + REFUSALS + PRIMITIVES
@@ -69,8 +70,8 @@ DESCRIPTION = (
     "Each record is under $defs, by name. Every property is always sent; one that can be empty is null then. A tool "
     'that asks several devices returns {"items": [records], "errors": [DeviceError]}, so one device\'s failure leaves '
     "the rest of the answer. A table NetGPT keeps the history of (lldp_neighbors, interfaces, routes, bgp_sessions, "
-    'ospf_neighbors, and ospf_interfaces) adds "changes": what changed lately in the rows asked for, oldest first, '
-    "a sentence each."
+    'ospf_neighbors, ospf_interfaces, and system) adds "changes": what changed lately in the rows asked for, oldest '
+    "first, a sentence each, and so does the list of devices, for what changed in their systems."
 )
 
 

@@ -1,0 +1,5 @@
+{
+ "<get-software-information/>": "01-get-software-information.xml",
+ "<get-system-uptime-information/>": "02-get-system-uptime-information.xml",
+ "<get-chassis-inventory/>": "03-get-chassis-inventory.xml"
+}

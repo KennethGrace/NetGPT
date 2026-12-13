@@ -76,6 +76,7 @@ async def record(inventory: Inventory, out: Path, rename: Renamer) -> None:
         credentials = inventory.credentials_for(device)
         session = Recording(NetconfOverSsh(device, credentials), folder, rename)
         async with JunosPlatform(device, credentials, session=session) as platform:
+            await platform.system()
             await platform.lldp_neighbors()
             await platform.interface_counters()
             await platform.mac_table()

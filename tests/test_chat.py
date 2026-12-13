@@ -134,12 +134,13 @@ async def test_a_chat_told_to_drop_notes_keeps_only_the_calls(chat_with: Any) ->
 
 @pytest.mark.anyio
 async def test_a_blank_reply_after_notes_drops_them_for_the_rest_of_the_chat(chat_with: Any) -> None:
-    # gemma4 under Ollama answers tool results with an empty turn when its note is in the history.
+    # gemma4 under Ollama answers tool results with an empty turn when its note is in the history. (A small table, so
+    # the scripted context has room for both questions.)
     ollama = ScriptedOllama(
-        calls("list_devices", {}, content="First I will list the devices.\n\n"),
+        calls("lldp_neighbors", {"devices": ["leaf1"]}, content="First I will list the devices.\n\n"),
         says(""),
         says("Four devices."),
-        calls("list_devices", {}, content="Listing them again.\n\n"),
+        calls("lldp_neighbors", {"devices": ["leaf1"]}, content="Listing them again.\n\n"),
         says("Still four."),
     )
     chat = await chat_with(ollama)
@@ -187,7 +188,7 @@ async def test_conversation_carries_over_until_reset(chat_with: Any) -> None:
 
 @pytest.mark.anyio
 async def test_running_out_of_tool_calls_still_gets_an_answer(chat_with: Any) -> None:
-    script = [calls("list_devices", {}, f"call_{n}") for n in range(3)]
+    script = [calls("lldp_neighbors", {"devices": ["leaf1"]}, f"call_{n}") for n in range(3)]
     ollama = ScriptedOllama(*script, says("Four devices, from what I found."))
     chat = await chat_with(ollama, max_rounds=3)
     assert await chat.ask("How many devices?") == "Four devices, from what I found."
@@ -210,7 +211,7 @@ async def test_several_tool_calls_in_one_reply_spend_one_of_its_replies(chat_wit
 
 @pytest.mark.anyio
 async def test_a_model_that_only_calls_tools_gives_up_and_leaves_history_clean(chat_with: Any) -> None:
-    ollama = ScriptedOllama(*(calls("list_devices", {}, f"call_{n}") for n in range(4)))
+    ollama = ScriptedOllama(*(calls("lldp_neighbors", {"devices": ["leaf1"]}, f"call_{n}") for n in range(4)))
     chat = await chat_with(ollama, max_rounds=3)
     with pytest.raises(ChatError, match="still calling tools after 3 turns"):
         await chat.ask("Loop forever")

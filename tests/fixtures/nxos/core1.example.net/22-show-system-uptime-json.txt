@@ -1,0 +1,11 @@
+{
+ "sys_st_time": "Tue Jun  9 14:58:24 2026",
+ "sys_up_days": "186",
+ "sys_up_hrs": "7",
+ "sys_up_mins": "36",
+ "sys_up_secs": "41",
+ "kn_up_days": "186",
+ "kn_up_hrs": "7",
+ "kn_up_mins": "37",
+ "kn_up_secs": "53"
+}

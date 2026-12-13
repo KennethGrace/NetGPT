@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "NetGPT",
-  "description": "Every record NetGPT sends outside itself, in the shape it sends them: the views the page's map draws, charts and the map's traffic, what changed in the devices' tables, the records the tools return, and the API's refusals. Each record is under $defs, by name. Every property is always sent; one that can be empty is null then. A tool that asks several devices returns {\"items\": [records], \"errors\": [DeviceError]}, so one device's failure leaves the rest of the answer. A table NetGPT keeps the history of (lldp_neighbors, interfaces, routes, bgp_sessions, ospf_neighbors, and ospf_interfaces) adds \"changes\": what changed lately in the rows asked for, oldest first, a sentence each.",
+  "description": "Every record NetGPT sends outside itself, in the shape it sends them: the views the page's map draws, charts and the map's traffic, what changed in the devices' tables, the records the tools return, and the API's refusals. Each record is under $defs, by name. Every property is always sent; one that can be empty is null then. A tool that asks several devices returns {\"items\": [records], \"errors\": [DeviceError]}, so one device's failure leaves the rest of the answer. A table NetGPT keeps the history of (lldp_neighbors, interfaces, routes, bgp_sessions, ospf_neighbors, ospf_interfaces, and system) adds \"changes\": what changed lately in the rows asked for, oldest first, a sentence each, and so does the list of devices, for what changed in their systems.",
   "version": "0.5.0",
   "$defs": {
     "ArpEntry": {
@@ -461,13 +461,26 @@
             }
           ],
           "default": null
+        },
+        "system": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SystemInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the device says about itself, as NetGPT last read it: none when that isn't known, and why is in the answer's errors."
         }
       },
       "required": [
         "name",
         "platform",
         "host",
-        "role"
+        "role",
+        "system"
       ],
       "title": "DeviceInfo",
       "type": "object"
@@ -1680,6 +1693,111 @@
         "preference"
       ],
       "title": "Route",
+      "type": "object"
+    },
+    "SystemInfo": {
+      "description": "What a device says about itself: the name it goes by, its hardware, its software, and when it last started.",
+      "properties": {
+        "device": {
+          "type": "string"
+        },
+        "hostname": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The name the device calls itself, which can differ from the inventory's."
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The hardware model, as the vendor names it: 7220 IXR-D2L, EX9214, N9K-C9396PX."
+        },
+        "os": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The operating system: SR Linux, Junos, Junos Evolved, or NX-OS."
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The operating system's version, as the device writes it."
+        },
+        "serial": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The chassis serial number."
+        },
+        "booted": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When the device last started, on UTC's clock, as its own clock tells it."
+        },
+        "uptime_seconds": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How long it had been up at the moment of the answer."
+        }
+      },
+      "required": [
+        "device",
+        "hostname",
+        "model",
+        "os",
+        "version",
+        "serial",
+        "booted",
+        "uptime_seconds"
+      ],
+      "title": "SystemInfo",
       "type": "object"
     },
     "TableChange": {

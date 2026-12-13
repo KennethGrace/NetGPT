@@ -428,12 +428,15 @@ async def test_each_poll_reads_the_tables_and_the_store_keeps_each_once_while_it
         await polls.poll()
         clock.now += 30
     found = await polls.store.snapshots(0)
-    # The fake platform reads LLDP and routes, and nothing else. broken's counters fail, and its tables aren't read.
+    # The fake platform reads LLDP, routes, and what it says about itself, and nothing else. broken's counters fail,
+    # and its tables aren't read. A device's uptime grows, but it hasn't restarted, so its system is kept once.
     assert [(kept.device, kept.table, kept.at, kept.seen) for kept in found] == [
         ("leaf1", "lldp_neighbors", 1000, 1060),
         ("leaf1", "routes", 1000, 1060),
+        ("leaf1", "system", 1000, 1060),
         ("leaf2", "lldp_neighbors", 1000, 1060),
         ("leaf2", "routes", 1000, 1060),
+        ("leaf2", "system", 1000, 1060),
     ]
     assert counter_reads == {"leaf1": 3, "leaf2": 3}
 
@@ -459,7 +462,7 @@ async def test_a_table_the_platform_can_t_read_isn_t_kept_or_asked_for_again(
         await polls.poll()
         clock.now += 30
     assert RoutedPlatform.asked_for_ospf == ["leaf1", "leaf2"]
-    assert {kept.table for kept in await polls.store.snapshots(0)} == {"lldp_neighbors", "interfaces", "routes"}
+    assert {kept.table for kept in await polls.store.snapshots(0)} == {"lldp_neighbors", "interfaces", "routes", "system"}
 
 
 @pytest.mark.anyio
@@ -477,6 +480,8 @@ async def test_a_device_that_can_t_be_reached_leaves_a_gap_in_the_tables_it_answ
         ("lldp_neighbors", 1030, "leaf1: connection refused"),
         ("routes", 1000, None),
         ("routes", 1030, "leaf1: connection refused"),
+        ("system", 1000, None),
+        ("system", 1030, "leaf1: connection refused"),
     ]
 
 

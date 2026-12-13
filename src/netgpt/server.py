@@ -391,9 +391,15 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
         return tool if statistics is not None and statistics.history else without_at(tool)
 
     @server.tool(annotations=READ_ONLY)
-    def list_devices() -> list[DeviceInfo]:
-        """List the devices NetGPT can query, with their platform, address, and role."""
-        return engine.devices()
+    async def list_devices() -> TableAnswer[DeviceInfo]:
+        """
+        List the devices NetGPT can query, with their platform, address, and role, and what each says about itself
+        (system): the hostname it goes by, its hardware model, operating system and version, serial number, when it
+        last started, and how long it has been up. A device that couldn't say is listed all the same, with why under
+        errors.
+        """
+        with answered():
+            return await engine.described()
 
     @server.tool(annotations=READ_ONLY)
     async def show(device: str, command: str) -> CommandOutput:

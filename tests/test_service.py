@@ -82,7 +82,7 @@ async def test_the_service_serves_the_mcp_tools_to_a_client_holding_the_token(in
         assert {"list_devices", "topology", "show", "interface_traffic"} <= offered and "display" not in offered
         devices = await client.call_tool("list_devices", {})
         assert not devices.is_error
-        assert [device["name"] for device in devices.structured_content["result"]][:2] == ["leaf1", "leaf2"]
+        assert [device["name"] for device in devices.structured_content["items"]][:2] == ["leaf1", "leaf2"]
 
 
 @pytest.mark.anyio

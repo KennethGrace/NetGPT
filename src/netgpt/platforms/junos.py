@@ -13,6 +13,7 @@ import asyncio
 import ipaddress
 import re
 import xml.etree.ElementTree as ElementTree
+from datetime import UTC, datetime
 from typing import Protocol
 from xml.sax.saxutils import escape
 
@@ -32,6 +33,7 @@ from netgpt.primitives import (
     MacEntry,
     NextHop,
     Route,
+    SystemInfo,
 )
 
 END_OF_MESSAGE = "]]>]]>"
@@ -134,6 +136,18 @@ def text_of(element: ElementTree.Element | None, path: str) -> str | None:
     found = element.find(path) if element is not None else None
     text = (found.text or "").strip() if found is not None else ""
     return text or None
+
+
+def seconds_of(element: ElementTree.Element | None, path: str) -> int | None:
+    """
+    The junos:seconds attribute at a path, which Junos gives a time beside its text: seconds since 1970 for a
+    date-time, or a length for a time-length. The attribute keeps its namespace, which tags lose.
+    """
+    found = element.find(path) if element is not None else None
+    for key, value in (found.attrib.items() if found is not None else ()):
+        if key.rsplit("}", 1)[-1] == "seconds" and value.strip().isdigit():
+            return int(value)
+    return None
 
 
 def int_of(element: ElementTree.Element | None, path: str) -> int | None:
@@ -296,6 +310,28 @@ class JunosPlatform(Platform):
             if pipe.split()[0] != "display":
                 output = filter_output(output, pipe)
         return output
+
+    async def system(self) -> list[SystemInfo]:
+        # In a reply with a routing engine per member (a virtual chassis, or two engines), the first is the one asked.
+        software = (await self._rpc("<get-software-information/>")).find(".//software-information")
+        uptime = await self._rpc("<get-system-uptime-information/>")
+        chassis = (await self._rpc("<get-chassis-inventory/>")).find(".//chassis")
+        version = text_of(software, "junos-version")
+        booted, now = seconds_of(uptime, ".//system-booted-time/date-time"), seconds_of(uptime, ".//current-time/date-time")
+        evolved = software is not None and software.find("yocto-version") is not None or "EVO" in (version or "")
+        product = text_of(software, "product-model")
+        return [
+            SystemInfo(
+                device=self.device.name,
+                hostname=text_of(software, "host-name"),
+                model=text_of(chassis, "description") or (product.upper() if product else None),
+                os="Junos Evolved" if evolved else "Junos",
+                version=version,
+                serial=text_of(chassis, "serial-number"),
+                booted=datetime.fromtimestamp(booted, UTC) if booted is not None else None,
+                uptime_seconds=now - booted if booted is not None and now is not None else None,
+            )
+        ]
 
     async def lldp_neighbors(self) -> list[LldpNeighbor]:
         # The summary names each neighbor's system but not its port, which only each port's detail gives.

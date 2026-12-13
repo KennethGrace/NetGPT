@@ -7,13 +7,15 @@ MCP server into a tool error, the HTTP API into a refusal).
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 
 import pytest
 
+from netgpt import engine as engine_module
 from netgpt.engine import Engine, RequestError, SharedReads
 from netgpt.guard import GuardError
 from netgpt.inventory import Inventory, InventoryError
-from netgpt.primitives import NextHop, Route
+from netgpt.primitives import NextHop, Route, SystemInfo
 from netgpt.statistics import Poller
 
 from fakes import CabledPlatform, FakePlatform
@@ -36,6 +38,80 @@ async def test_the_engine_reads_the_network_without_any_face(engine: Engine) -> 
     view = await engine.view("leaf1's host", focus=["198.51.100.11"])
     assert view.emphasis["198.51.100.11"] == "focus" and view.emphasis["leaf1"] == "near"
     assert [device.name for device in engine.devices()] == ["leaf1", "leaf2", "broken", "mystery"]
+
+
+@pytest.mark.anyio
+async def test_the_devices_say_what_they_are_from_the_history_where_it_has_them(
+    inventory: Inventory, counter_reads: dict[str, int], table_reads: list[tuple[str, str]]
+) -> None:
+    now = [FakePlatform.booted.timestamp() + 7200]
+    poller = Poller(inventory, platforms={"fake": FakePlatform}, interval=30, clock=lambda: now[0])
+    await poller.poll()
+    now[0] += 30
+    table_reads.clear()
+    listed = await Engine(inventory, platforms={"fake": FakePlatform}, statistics=poller).described()
+    # broken couldn't be polled, so it alone is asked now (and fails); mystery's platform isn't one this engine has.
+    assert table_reads == [("broken", "system")]
+    systems = {device.name: device.system for device in listed.items}
+    assert list(systems) == ["leaf1", "leaf2", "broken", "mystery"]
+    leaf1 = systems["leaf1"]
+    assert leaf1 is not None and (leaf1.model, leaf1.os, leaf1.version) == ("7220 IXR-D2L", "SR Linux", "v25.10.5")
+    # The history keeps when it started, not how long it had been up, which is worked out for the moment of the answer.
+    assert leaf1.uptime_seconds == 7230
+    assert (systems["broken"], systems["mystery"]) == (None, None)
+    assert [(error.device, error.error) for error in listed.errors][0] == ("broken", "broken: connection refused")
+    assert [error.device for error in listed.errors] == ["broken", "mystery"]
+
+
+@pytest.mark.anyio
+async def test_the_devices_say_what_they_are_now_without_history(engine: Engine, table_reads: list[tuple[str, str]]) -> None:
+    listed = await engine.described()
+    assert table_reads == [("leaf1", "system"), ("leaf2", "system"), ("broken", "system")]
+    leaf1 = listed.items[0].system
+    assert leaf1 is not None and (leaf1.booted, leaf1.uptime_seconds) == (FakePlatform.booted, 3600)
+    assert listed.changes == []
+
+
+class SilentPlatform(FakePlatform):
+    """The fake platform, where leaf2 never says what it is."""
+
+    async def system(self) -> list[SystemInfo]:
+        if self.device.name == "leaf2":
+            await asyncio.sleep(10)
+        return await super().system()
+
+
+@pytest.mark.anyio
+async def test_a_device_that_doesn_t_say_what_it_is_holds_the_list_up_only_so_long(
+    inventory: Inventory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(engine_module, "SYSTEM_DEADLINE", 0.05)
+    listed = await Engine(inventory, platforms={"fake": SilentPlatform}).described()
+    assert [device.name for device in listed.items] == ["leaf1", "leaf2", "broken", "mystery"]
+    assert listed.items[0].system is not None and listed.items[1].system is None
+    assert ("leaf2", "leaf2 didn't answer within 0.05 seconds.") in [(error.device, error.error) for error in listed.errors]
+
+
+@pytest.mark.anyio
+async def test_a_device_that_restarted_says_so_beside_the_list(
+    inventory: Inventory, counter_reads: dict[str, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = [FakePlatform.booted.timestamp() + 7200]
+    poller = Poller(inventory, platforms={"fake": FakePlatform}, interval=30, clock=lambda: now[0])
+    await poller.poll()
+    now[0] += 30
+    restarted = datetime(2026, 12, 1, 2, 0, 20, tzinfo=UTC)
+    monkeypatch.setattr(FakePlatform, "booted", restarted)
+    await poller.poll()
+    engine = Engine(inventory, platforms={"fake": FakePlatform}, statistics=poller)
+    listed = await engine.described()
+    assert any(
+        "leaf1's system changed: booted from 2026-12-01T00:00:00Z to 2026-12-01T02:00:20Z" in line for line in listed.changes
+    )
+    # Up 10 seconds now; as it was 30 seconds ago, up since the first of the month.
+    assert listed.items[0].system is not None and listed.items[0].system.uptime_seconds == 10
+    [then] = (await engine.at("30 seconds ago").system(["leaf1"])).items
+    assert (then.booted, then.uptime_seconds) == (datetime(2026, 12, 1, tzinfo=UTC), 7200)
 
 
 @pytest.mark.anyio

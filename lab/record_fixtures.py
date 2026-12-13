@@ -39,6 +39,8 @@ TABLES: dict[str, Callable[[SRLinuxPlatform], Awaitable[list | tuple]]] = {
     "counters": lambda platform: platform.counters(),
     # ospf_interfaces and ospf_neighbors make the same request.
     "ospf": lambda platform: platform.ospf_interfaces(),
+    # What the device says about itself: its name, its software, its chassis, and when it started.
+    "system": lambda platform: platform.system(),
 }
 
 

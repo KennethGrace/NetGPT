@@ -65,6 +65,7 @@ from netgpt.primitives import (
     OspfNeighbor,
     PingResult,
     Route,
+    SystemInfo,
     TableAnswer,
 )
 from netgpt.roles import ASKING, COMMANDS_LOG, OPERATOR, Caller
@@ -88,7 +89,8 @@ MAX_DEVICE_SWEEP_ADDRESSES = 256
 
 # The tables a platform reads, by the name of the method that reads each.
 Table = Literal[
-    "lldp_neighbors", "interfaces", "mac_table", "arp_table", "routes", "bgp_sessions", "ospf_neighbors", "ospf_interfaces"
+    "lldp_neighbors", "interfaces", "mac_table", "arp_table", "routes", "bgp_sessions", "ospf_neighbors", "ospf_interfaces",
+    "system",
 ]
 
 
@@ -103,8 +105,11 @@ Answer = list[Any] | InventoryError | GuardError | PlatformError | NotKnown
 # The record each table's kept rows are, by the table.
 KEPT_AS: dict[str, type[BaseModel]] = {
     "lldp_neighbors": LldpNeighbor, "interfaces": Interface, "routes": Route, "bgp_sessions": BgpSession,
-    "ospf_neighbors": OspfNeighbor, "ospf_interfaces": OspfInterface,
+    "ospf_neighbors": OspfNeighbor, "ospf_interfaces": OspfInterface, "system": SystemInfo,
 }
+# How long the list of devices waits for one to say what it is, where NetGPT's history doesn't say: a device that doesn't
+# answer holds the list up this long, rather than the minute a login can take.
+SYSTEM_DEADLINE = 10.0
 # Said when a table is asked for at a moment that NetGPT keeps no history of.
 NO_PAST_HOSTS = (
     "NetGPT keeps no history of ARP and MAC tables, which change all the time, so it can't say how they were then. "
@@ -265,6 +270,66 @@ class Engine:
             for device in self.inventory.devices
         ]
 
+    async def described(self) -> TableAnswer[DeviceInfo]:
+        """
+        The inventory's devices, each with what it says about itself (system): as the
+        poller last read it, if it keeps the tables' history and has read it lately, or
+        else read now, waiting no more than SYSTEM_DEADLINE for a device. A device whose
+        system isn't known is listed all the same, with why in errors. changes says what
+        changed in the devices' systems lately: a restart, a new version.
+        """
+        known = await self.latest("system")
+        missing = [device.name for device in self.inventory.devices if device.name not in known]
+        known.update(zip(missing, await asyncio.gather(*(self.soon(name, "system") for name in missing))))
+        items: list[DeviceInfo] = []
+        errors: list[DeviceError] = []
+        for device in self.devices():
+            answer = known[device.name]
+            if isinstance(answer, list):
+                device = device.model_copy(update={"system": self.up(answer[0]) if answer else None})
+            else:
+                errors.append(DeviceError(device=device.name, error=str(answer)))
+            items.append(device)
+        return TableAnswer[DeviceInfo](items=items, errors=errors, changes=await self.recent(None, "system"))
+
+    async def latest(self, table: Table) -> dict[str, Answer]:
+        """
+        Each device's table as the poller last read it, where that was lately: nothing
+        without history or at a moment, and nothing for a device it hasn't read in the
+        last three polls.
+        """
+        poller = self.statistics
+        if self.moment is not None or poller is None or not poller.history:
+            return {}
+        now = poller.now()
+        try:
+            kept = await poller.store.snapshots(now, now, tables=[table])
+        except StoreError as error:
+            logger.warning("Reading the latest %s failed: %s", table, error)
+            return {}
+        return {
+            snapshot.device: PlatformError(snapshot.error) if snapshot.error is not None
+            else [KEPT_AS[table].model_validate(row) for row in snapshot.rows or []]
+            for snapshot in kept if now - snapshot.seen <= poller.longest
+        }
+
+    async def soon(self, name: str, table: Table) -> Answer:
+        """One device's answer to a table, or an error if it takes longer than SYSTEM_DEADLINE."""
+        try:
+            return await asyncio.wait_for(self.ask(name, table), SYSTEM_DEADLINE)
+        except TimeoutError:
+            return PlatformError(f"{name} didn't answer within {SYSTEM_DEADLINE:g} seconds.")
+
+    def up(self, info: SystemInfo) -> SystemInfo:
+        """
+        A device's system with how long it had been up at the engine's moment, worked
+        out from when it started where the history left the uptime out.
+        """
+        if info.uptime_seconds is not None or info.booted is None:
+            return info
+        moment = self.moment if self.moment is not None else self.statistics.now() if self.statistics else time.time()
+        return info.model_copy(update={"uptime_seconds": max(0, int(moment - info.booted.timestamp()))})
+
     def is_management(self, device: str, interface: str) -> bool:
         """Whether an interface is on its device's management network, which the graphs keep apart."""
         pattern = self.platforms.get(self.inventory.get(device).platform, Platform).management_interfaces
@@ -424,6 +489,12 @@ class Engine:
     async def bgp_sessions(self, devices: list[str] | None = None) -> TableAnswer[BgpSession]:
         items, errors = await self.collect(devices, "bgp_sessions")
         return TableAnswer[BgpSession](items=items, errors=errors, changes=await self.recent(devices, "bgp_sessions"))
+
+    async def system(self, devices: list[str] | None = None) -> TableAnswer[SystemInfo]:
+        items, errors = await self.collect(devices, "system")
+        return TableAnswer[SystemInfo](
+            items=[self.up(item) for item in items], errors=errors, changes=await self.recent(devices, "system")
+        )
 
     async def ospf_neighbors(self, devices: list[str] | None = None) -> TableAnswer[OspfNeighbor]:
         items, errors = await self.collect(devices, "ospf_neighbors")

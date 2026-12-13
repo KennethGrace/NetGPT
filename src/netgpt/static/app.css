@@ -641,6 +641,8 @@ code .mention { margin: 0; }
 .segmented button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
 #map-traffic { font-size: 13px; box-shadow: 0 1px 2px rgba(var(--shadow), 0.18); border: 0; background: var(--paper); }
 #map-traffic[aria-pressed="true"] { background: var(--load-2); color: #fff; }
+#map-devices { font-size: 13px; box-shadow: 0 1px 2px rgba(var(--shadow), 0.18); border: 0; background: var(--paper); }
+#map-devices[aria-expanded="true"] { background: var(--ink); color: var(--paper); }
 
 #map-hint {
   position: absolute;
@@ -701,6 +703,52 @@ code .mention { margin: 0; }
 #map-inspector .evidence ul { margin: 4px 0 0; padding-left: 16px; font-size: 12.5px; }
 #map-inspector .evidence li { margin: 2px 0; }
 #map-inspector figure.chart { margin: 8px 0; box-shadow: none; border: 1px solid var(--hairline); }
+#map-inspector .devices-back { margin: 8px 0 0; }
+
+/* The devices: an index card in the inspector's place and of its width, edged in the devices' tones (devices.js). */
+#devices-card {
+  position: absolute;
+  right: 18px;
+  bottom: 18px;
+  width: min(390px, 34vw);
+  max-height: calc(100% - 130px);
+  overflow-y: auto;
+  padding: 12px 16px 12px;
+  font-size: 13px;
+  border-top: 5px solid transparent;
+  border-image: var(--edge, linear-gradient(var(--ink), var(--ink))) 1;
+  border-radius: 0 0 12px 12px;
+}
+#devices-card[hidden] { display: none; }
+#devices-card .head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+#devices-card h3 {
+  margin: 0;
+  font: 600 19px/1.25 var(--font-display);
+  font-variation-settings: "SOFT" 100, "opsz" 24;
+}
+#devices-card .eyebrow { flex: 1; }
+#devices-card .close { border: 0; background: transparent; font-size: 18px; line-height: 1; padding: 0 4px; color: var(--muted); }
+#devices-card table { width: 100%; border-collapse: collapse; }
+#devices-card th {
+  padding: 0 8px 4px 0;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-align: left;
+  color: var(--muted);
+}
+#devices-card td { padding: 6px 8px 6px 0; vertical-align: top; border-bottom: 1px solid var(--hairline); overflow-wrap: anywhere; }
+#devices-card tbody tr { cursor: pointer; }
+#devices-card tbody tr:hover { background: color-mix(in oklab, var(--tone) 9%, transparent); }
+#devices-card .up { padding-right: 0; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#devices-card .sub { display: block; margin-top: 1px; font-size: 11.5px; color: var(--ink-2); }
+#devices-card .model, #devices-card .address { white-space: nowrap; }
+#devices-card .version { font: 11px/1.35 var(--font-mono); }
+#devices-card .failed { color: var(--critical); }
+#devices-card .remark { margin: 8px 0 0; color: var(--pencil); font-style: italic; overflow-wrap: anywhere; }
+#devices-card .hint { margin: 4px 0; color: var(--muted); }
 
 /* ---- The map's drawing */
 
@@ -890,7 +938,8 @@ figure.chart {
   body.map-full #map-graph { left: 0; width: 100%; }
   body.map-full #map-head { left: 12px; right: 12px; top: 10px; flex-direction: column; gap: 8px; }
   body.map-full #map-hint { left: 14px; right: 14px; bottom: 10px; font-size: 11.5px; }
-  body.map-full #map-inspector { left: 10px; right: 10px; bottom: 10px; width: auto; max-height: 48%; }
+  body.map-full #map-inspector, body.map-full #devices-card { left: 10px; right: 10px; bottom: 10px; width: auto; max-height: 48%; }
+  body.map-full #stage.devices-open #map-hint { display: none; }
   .plaque h2 { font-size: 18px; }
   #threads { display: none; }
 }

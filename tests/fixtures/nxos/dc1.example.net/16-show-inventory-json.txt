@@ -1,0 +1,20 @@
+{
+ "TABLE_inv": {
+  "ROW_inv": [
+   {
+    "name": "Chassis",
+    "desc": "description",
+    "productid": "N5K-C5548UP",
+    "vendorid": "V01",
+    "serialnum": "SERIAL"
+   },
+   {
+    "name": "Module 1",
+    "desc": "description",
+    "productid": "N5K-C5548UP",
+    "vendorid": "V01",
+    "serialnum": "SERIAL"
+   }
+  ]
+ }
+}

@@ -1,0 +1,20 @@
+{
+ "TABLE_inv": {
+  "ROW_inv": [
+   {
+    "name": "\"Chassis\"",
+    "desc": "description",
+    "productid": "N9K-C9396PX",
+    "vendorid": "V02",
+    "serialnum": "SERIAL"
+   },
+   {
+    "name": "\"Slot 1\"",
+    "desc": "description",
+    "productid": "N9K-C9396PX",
+    "vendorid": "V02",
+    "serialnum": "SERIAL"
+   }
+  ]
+ }
+}

@@ -15,6 +15,7 @@ import json
 import re
 import time
 from collections import Counter
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import parse_qsl, urlencode, urlsplit
@@ -43,6 +44,7 @@ from netgpt.primitives import (
     PingResult,
     QueueCounters,
     Route,
+    SystemInfo,
 )
 from netgpt.topology import Topology, build_ospf, build_topology
 
@@ -170,7 +172,7 @@ WAN = [
     DeviceInfo(name="ops-core", platform="nokia_srlinux", host="172.20.21.21", role="core"),
     DeviceInfo(name="ops-dc", platform="nokia_srlinux", host="172.20.21.22", role="datacenter"),
 ]
-WAN_TABLES = TABLES | {"/network-instance[name=*]/protocols/ospf": "ospf.json"}
+WAN_TABLES = TABLES | {"/network-instance[name=*]/protocols/ospf": "ospf.json", "/system/name": "system.json"}
 RECORDED_WAN = {device.name: {path: f"wan/{device.name}/{name}" for path, name in WAN_TABLES.items()} for device in WAN}
 
 
@@ -289,10 +291,23 @@ class FakePlatform(Platform):
     pings: list[tuple[str, str, int, str]] = []
     counter_reads: dict[str, int] = {}
     table_reads: list[tuple[str, str]] = []
+    # When every device last started; a test sets it to restart them.
+    booted = datetime(2026, 12, 1, tzinfo=UTC)
 
     async def _run_checked_cli(self, command: str) -> str:
         FakePlatform.commands_run.append(command)
         return f"{self.device.name}: ran {command}"
+
+    async def system(self) -> list[SystemInfo]:
+        # Up an hour, and 30 seconds longer each read after the first, as a device polled every 30 seconds would be.
+        reads = FakePlatform.table_reads.count((self.device.name, "system"))
+        FakePlatform.table_reads.append((self.device.name, "system"))
+        if self.device.name == "broken":
+            raise PlatformError("broken: connection refused")
+        return [SystemInfo(
+            device=self.device.name, hostname=self.device.name, model="7220 IXR-D2L", os="SR Linux", version="v25.10.5",
+            serial="Sim Serial No.", booted=FakePlatform.booted, uptime_seconds=3600 + 30 * reads,
+        )]
 
     async def lldp_neighbors(self) -> list[LldpNeighbor]:
         FakePlatform.table_reads.append((self.device.name, "lldp_neighbors"))

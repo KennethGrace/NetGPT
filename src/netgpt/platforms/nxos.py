@@ -19,6 +19,7 @@ import asyncio
 import json
 import re
 import xml.etree.ElementTree as ElementTree
+from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple, Protocol
 
 import asyncssh
@@ -38,6 +39,7 @@ from netgpt.primitives import (
     OspfInterface,
     OspfNeighbor,
     Route,
+    SystemInfo,
 )
 
 NETWORK_INSTANCE_NAME = re.compile(r"^[A-Za-z0-9_.:-]{1,32}$")
@@ -64,6 +66,9 @@ NETWORK_TYPES = {"broadcast": "broadcast", "p2p": "point-to-point", "loopback": 
 OSPF_STATES = {"dr": "designated-router", "bdr": "backup-designated-router", "drother": "dr-other", "p2p": "point-to-point",
                "down": "down", "waiting": "waiting", "loopback": "loopback"}
 NEIGHBOR_STATES = {"2way": "2-way"}
+# NX-OS gives the moment it started on its own clock, in its own time zone, and says nothing of the zone's offset.
+# The offset is how far the switch's clock is from UTC's, which no zone puts at other than a quarter hour.
+ZONE_STEP = timedelta(minutes=15)
 
 # Added to the error when NX-OS can't parse a command. Models reach for IOS's or Junos's commands;
 # working examples and the typed tools stop the guessing.
@@ -149,6 +154,38 @@ def text(row: dict[str, Any], key: str) -> str | None:
 def number(row: dict[str, Any], key: str) -> int | None:
     value = text(row, key)
     return int(value) if value is not None and value.isdigit() else None
+
+
+def utc_now() -> datetime:
+    """Now on UTC's clock. The tests set it, to read a recorded switch's start as of when it was recorded."""
+    return datetime.now(UTC)
+
+
+def uptime_of(row: dict[str, Any], prefix: str) -> int | None:
+    """An uptime NX-OS gives in days, hours, minutes, and seconds (sys_up_days ...), in seconds."""
+    parts = [number(row, f"{prefix}_{unit}") for unit in ("days", "hrs", "mins", "secs")]
+    if any(part is None for part in parts):
+        return None
+    days, hours, minutes, seconds = parts
+    return ((days * 24 + hours) * 60 + minutes) * 60 + seconds  # type: ignore[operator]
+
+
+def booted_at(started: str | None, uptime: int | None) -> datetime | None:
+    """
+    When a switch started, on UTC's clock, from the moment it gives on its own (Sat Dec 12
+    05:24:59 2026) and how long it has been up. Its clock now is that moment plus the uptime,
+    and how far that is from UTC's now, to the nearest quarter hour, is its zone's offset. So
+    the answer doesn't move from one read to the next, and a clock a few minutes off is as
+    good as a right one.
+    """
+    if not started or uptime is None:
+        return None
+    try:
+        local = datetime.strptime(started.strip(), "%a %b %d %H:%M:%S %Y")
+    except ValueError:
+        return None
+    offset = local + timedelta(seconds=uptime) - utc_now().replace(tzinfo=None)
+    return (local - round(offset / ZONE_STEP) * ZONE_STEP).replace(tzinfo=UTC)
 
 
 def full_name(interface: str) -> str:
@@ -299,6 +336,23 @@ class NxosPlatform(Platform):
 
     async def _run_checked_cli(self, command: str) -> str:
         return await self._cli(command)
+
+    async def system(self) -> list[SystemInfo]:
+        version, inventory = await asyncio.gather(self._query("show version"), self._query("show inventory"))
+        try:
+            uptime = await self._query("show system uptime")
+        except PlatformError:
+            uptime = {}  # Then the kernel's uptime, and no moment it started.
+        # The chassis is the inventory's row named Chassis, which the 9000's release writes in quotes.
+        chassis = next((row for row in rows(inventory, "TABLE_inv", "ROW_inv")
+                        if (text(row, "name") or "").strip('"').lower() == "chassis"), {})
+        seconds = uptime_of(uptime, "sys_up")
+        return [SystemInfo(device=self.device.name, hostname=text(version, "host_name"), model=text(chassis, "productid"),
+                os="NX-OS",
+                version=text(version, "nxos_ver_str") or text(version, "sys_ver_str") or text(version, "kickstart_ver_str"),
+                serial=text(chassis, "serialnum") or text(version, "proc_board_id"),
+                booted=booted_at(text(uptime, "sys_st_time"), seconds),
+                uptime_seconds=seconds if seconds is not None else uptime_of(version, "kern_uptm"))]
 
     async def lldp_neighbors(self) -> list[LldpNeighbor]:
         try:

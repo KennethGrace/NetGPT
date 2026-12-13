@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -20,6 +21,7 @@ import pytest
 from netgpt.guard import CISCO_NXOS, GuardError
 from netgpt.inventory import Credentials, Device
 from netgpt.platforms.base import PlatformError
+from netgpt.platforms import nxos as nxos_module
 from netgpt.platforms.nxos import CLI_HINT, ExecOverSsh, NxosPlatform, Reply, seconds_of
 
 from fakes import NXOS_FIXTURES, CommandReplay
@@ -50,6 +52,47 @@ def nxos(device: str, session: CommandReplay | Scripted | None = None) -> tuple[
     session = session or CommandReplay(device)
     info = Device(name=device, host="192.0.2.1", platform="cisco_nxos", credentials="lab")
     return NxosPlatform(info, Credentials(username="netgpt", password_env="UNUSED"), session=session), session
+
+
+# When the switches' replies were recorded, on UTC's clock, give or take a few minutes.
+RECORDED = datetime(2026, 12, 13, 0, 5, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("off_by_minutes", [-5, 0, 5])
+async def test_a_switch_says_what_it_is_and_when_it_started_on_utc_s_clock(
+    monkeypatch: pytest.MonkeyPatch, off_by_minutes: int
+) -> None:
+    # The core's own clock is an hour and a half behind UTC's: it says it started at 14:58:24, up 186 days, 7:36:41.
+    # Its offset is worked out to the nearest quarter hour, so it started at 16:28:24 UTC however the two clocks
+    # differ by a few minutes more.
+    monkeypatch.setattr(nxos_module, "utc_now", lambda: RECORDED.replace(minute=5 + off_by_minutes))
+    platform, session = nxos(CORE)
+    [system] = await platform.system()
+    assert set(session.asked) == {"show version | json", "show inventory | json", "show system uptime | json"}
+    assert (system.hostname, system.model, system.os, system.version, system.serial) == (
+        "core1", "N9K-C9396PX", "NX-OS", "7.0(3)I7(7)", "SERIAL"
+    )
+    assert system.booted == datetime(2026, 6, 9, 16, 28, 24, tzinfo=UTC)
+    assert system.uptime_seconds == ((186 * 24 + 7) * 60 + 36) * 60 + 41
+
+
+async def test_a_5548_says_what_it_is_with_numbers_as_numbers_and_its_chassis_unquoted(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(nxos_module, "utc_now", lambda: RECORDED)
+    [system] = await nxos(DC)[0].system()
+    assert (system.hostname, system.model, system.version) == (DC, "N5K-C5548UP", "7.3(8)N1(1)")
+    # Its clock is 15 minutes behind: 22:50:52 on it was 23:05:52 UTC.
+    assert system.booted == datetime(2026, 3, 28, 23, 5, 52, tzinfo=UTC)
+    assert system.uptime_seconds == ((259 * 24 + 1) * 60 + 0) * 60 + 54
+
+
+async def test_a_switch_without_its_system_uptime_still_says_what_it_is_and_how_long_it_has_been_up() -> None:
+    version = json.dumps({"host_name": "core9", "nxos_ver_str": "9.3(9)", "kern_uptm_days": "2", "kern_uptm_hrs": "0",
+                          "kern_uptm_mins": "0", "kern_uptm_secs": "5"})
+    inventory = json.dumps({"TABLE_inv": {"ROW_inv": {"name": "Chassis", "productid": "N9K-C93180YC-EX", "serialnum": "N/A"}}})
+    platform, _ = nxos(CORE, Scripted({"show version | json": version, "show inventory | json": inventory}))
+    [system] = await platform.system()
+    assert (system.hostname, system.model, system.version, system.serial) == ("core9", "N9K-C93180YC-EX", "9.3(9)", None)
+    assert (system.booted, system.uptime_seconds) == (None, 2 * 86400 + 5)
 
 
 async def test_lldp_names_local_ports_in_full_and_far_ports_as_the_neighbor_sent_them() -> None:

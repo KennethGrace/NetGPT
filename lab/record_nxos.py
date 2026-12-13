@@ -14,6 +14,7 @@ is public, so every reply is made anonymous on its way to disk:
   network stay on one; 0.x.x.x (OSPF areas) and masks stay as they are.
 - Every MAC address becomes a locally administered one, except the protocols' own
   (VRRP's, HSRP's, multicast), which say nothing about the network.
+- Serial numbers are blanked.
 
 Read the fixtures before committing them.
 
@@ -37,7 +38,7 @@ import yaml
 
 from netgpt.inventory import Inventory
 from netgpt.platforms.base import PlatformError
-from netgpt.platforms.nxos import ExecOverSsh, NxosPlatform, Reply, as_dict
+from netgpt.platforms.nxos import ABSENT, ExecOverSsh, NxosPlatform, Reply, as_dict
 
 # Commands recorded for the CLI tests: one NX-OS has, with a pipe, and one it rejects.
 COMMANDS = ["show vrf | include Up", "show bogus"]
@@ -54,6 +55,8 @@ MAC = re.compile(r"\b[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}\b|\b(?:[0-9a-f]{2}:){
 PROTOCOL_MACS = ("0000.0c07.ac", "0000.0c9f.f", "0000.5e00.01", "0000.5e00.02", "0100.5e", "0180.c2", "ffff.ffff.ffff", "3333.")
 PORT_LIKE = re.compile(r"^[A-Za-z][\w/.:-]*\d$")
 STAND_IN_NETWORKS = [f"198.{18 + index // 256}.{index % 256}" for index in range(512)]
+# The fields that hold a serial number: the inventory's, and the supervisor's in show version.
+SERIAL_FIELDS = {"serialnum", "proc_board_id"}
 
 
 class Anonymizer:
@@ -70,9 +73,14 @@ class Anonymizer:
         """
         A system name: its stand-in from the YAML file, or the next neighbor-N. Only a
         whole name in the file keeps one: renaming the domain alone would leave the host.
+        A device that calls itself by the first label of a name in the file (core1, for
+        core1 and its domain) takes the first label of that name's stand-in.
         """
         if name in self.known:
             return self.known[name]
+        for real, stand_in in self.names:
+            if "." in real and name == real.split(".")[0]:
+                return stand_in.split(".")[0]
         return self.systems.setdefault(name, f"neighbor-{len(self.systems) + 1}")
 
     def _address(self, match: re.Match[str]) -> str:
@@ -106,8 +114,10 @@ class Anonymizer:
 
     def field(self, key: str, value: str) -> str:
         """One field's value, with the free text in it (names, descriptions) replaced."""
-        if key in ("sys_name", "hostname"):
+        if key in ("sys_name", "hostname", "host_name"):
             return self.system(value) if value not in ("", "null") else value
+        if key in SERIAL_FIELDS:
+            return "SERIAL" if value.lower() not in ABSENT else value
         if key in ("sys_desc", "desc"):
             return "description" if value not in ("", "null") else value
         if key == "port_desc" and value not in ("", "null", "not advertised") and not PORT_LIKE.match(value):
@@ -239,6 +249,7 @@ async def record(inventory: Inventory, devices: list[str], out: Path, anonymize:
         credentials = inventory.credentials_for(device)
         session = Recording(ExecOverSsh(device, credentials), folder, anonymize)
         async with NxosPlatform(device, credentials, session=session) as platform:
+            await platform.system()
             await platform.lldp_neighbors()
             await platform.interface_counters()
             await platform.mac_table()
