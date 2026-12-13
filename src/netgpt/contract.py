@@ -75,7 +75,9 @@ DESCRIPTION = (
     'that asks several devices returns {"items": [records], "errors": [DeviceError]}, so one device\'s failure leaves '
     "the rest of the answer. A table NetGPT keeps the history of (lldp_neighbors, interfaces, routes, bgp_sessions, "
     'ospf_neighbors, ospf_interfaces, and system) adds "changes": what changed lately in the rows asked for, oldest '
-    "first, a sentence each, and so does the list of devices, for what changed in their systems."
+    "first, a sentence each, and so does the list of devices, for what changed in their systems. The list of devices "
+    '(list_devices, and the API\'s devices) opens with "events": what is going on in the network as NetGPT found it '
+    "in what it polls, the earliest begun first, then what was over in the last 15 minutes, a sentence each."
 )
 
 

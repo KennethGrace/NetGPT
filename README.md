@@ -11,7 +11,7 @@ The tools return typed records grouped by network layer (LLDP adjacencies, MAC t
 
 | Tool             | What it returns                                                                         |
 |------------------|-----------------------------------------------------------------------------------------|
-| `list_devices`   | The devices in the inventory, with platform, address, and role, and what each says about itself: its hostname, hardware model, operating system and version, serial number, when it last started, and how long it has been up. |
+| `list_devices`   | The devices in the inventory, with platform, address, and role, and what each says about itself: its hostname, hardware model, operating system and version, serial number, when it last started, and how long it has been up. While NetGPT polls, it opens with what is going on in the network. |
 | `show`           | The text output of one read-only CLI command on one device.                             |
 | `lldp_neighbors` | LLDP adjacencies across many devices.                                                   |
 | `interfaces`     | Each logical interface's network instance, whether it routes or bridges, its addresses, and its state. |
@@ -68,6 +68,15 @@ less than a minute ago (between 14:01:30 and 14:02:00 UTC): ops-dc's 12 ospfv2 r
 ```
 
 A table's changes follow its filters, so `routes` for a destination says what changed in the routes that forward it. The `changes` tool says the same over any window, for any devices and tables, with when the history begins and any time a device couldn't be read.
+
+`list_devices`, most questions' first call, opens with what is going on in the network, worked out from what NetGPT polls (the API's `events`): a port down or flapping, busy, or counting errors, a cable losing packets, and with the history, an adjacency lost or a device unreachable or restarted. First what goes on now, the earliest begun first, then what was over in the last 15 minutes, a sentence each with when:
+
+```
+Going on, began 2 minutes ago, between 14:01:30 and 14:02:00 UTC: ops-core's OSPF neighbor 10.0.0.1 on ethernet-1/1.0 was full, then gone.
+Going on, began 2 minutes ago, between 14:01:35 and 14:02:05 UTC: hq-core's ethernet-1/10 counted 767 input errors in 5 polls; hq-core counts the packets it had no route for among its input errors, not only damaged packets.
+```
+
+SR Linux counts a packet it has no route for as an input error on the port it arrived on, so when a router loses its routes, the ports its traffic arrives on count errors with nothing wrong with their cables, and the sentence says so.
 
 Those tables' tools, `topology`, `forwarding_path`, and `display` take `at` too, to answer as the network was at a moment: how long ago (`15 minutes ago`), or a time on UTC's clock as the changes give it (`23:38:20`, or `2026-12-11 23:38:20`). Each device's table is as NetGPT last read it then, and the graphs and paths are built from those tables by the same code as now's, so the path traffic took before a route moved is one call. ARP and MAC tables change all the time and aren't kept, so the network then has no hosts, and `arp_table` and `mac_table` refuse a moment. A device NetGPT didn't read then, or couldn't, is an error beside the others. The page labels a view of the past with when it shows ("as it was at 16:17:43"), and leaves its links' traffic out, since the rates are now's.
 
@@ -349,7 +358,7 @@ netgpt-engine --inventory lab/wan/inventory.yml --listen 127.0.0.1:8081   # --st
 
 | Route | Answers with |
 |---|---|
-| `devices` | The inventory's devices, each with what it says about itself (`system`), why that isn't known for any it isn't, and which restarted or changed their software lately. |
+| `devices` | The inventory's devices, each with what it says about itself (`system`), why that isn't known for any it isn't, and which restarted or changed their software lately. It opens with `events`: while NetGPT polls, what is going on in the network and what was over in the last 15 minutes, a sentence each, as the model reads them. |
 | `topology?layer=l2\|l3\|ospf&plane=data\|management\|all&network_instance=default&focus=…&at=…` | `Topology`: the network as one graph, or the part of it around the nodes in focus. |
 | `path?source=…&destination=…&network_instance=default&at=…` | `ForwardingPath`: the way packets go, read from the routing tables. |
 | `view?layer=…&focus=…&highlight=…&source=…&destination=…&title=…&at=…` | `View`: the graph with your focus and highlight (each repeated for several names), and a path if you give its two ends. |

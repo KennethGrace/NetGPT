@@ -31,6 +31,7 @@ import asyncio
 import contextlib
 import ipaddress
 import logging
+import math
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
 from typing import Any, Literal, TypeVar
@@ -39,7 +40,7 @@ import icmplib
 from pydantic import BaseModel
 
 from netgpt import filters
-from netgpt.events import Events, happened
+from netgpt.events import Events, event_lines, happened
 from netgpt.forwarding import ForwardingPath, trace_path
 from netgpt.guard import GuardError
 from netgpt.history import (
@@ -57,6 +58,7 @@ from netgpt.primitives import (
     CommandOutput,
     DeviceError,
     DeviceInfo,
+    DevicesAnswer,
     Interface,
     InterfaceTraffic,
     LldpNeighbor,
@@ -271,13 +273,14 @@ class Engine:
             for device in self.inventory.devices
         ]
 
-    async def described(self) -> TableAnswer[DeviceInfo]:
+    async def described(self) -> DevicesAnswer:
         """
         The inventory's devices, each with what it says about itself (system): as the
         poller last read it, if it keeps the tables' history and has read it lately, or
         else read now, waiting no more than SYSTEM_DEADLINE for a device. A device whose
         system isn't known is listed all the same, with why in errors. changes says what
-        changed in the devices' systems lately: a restart, a new version.
+        changed in the devices' systems lately: a restart, a new version. events, first,
+        says what is going on in the network (going_on).
         """
         known = await self.latest("system")
         missing = [device.name for device in self.inventory.devices if device.name not in known]
@@ -291,7 +294,26 @@ class Engine:
             else:
                 errors.append(DeviceError(device=device.name, error=str(answer)))
             items.append(device)
-        return TableAnswer[DeviceInfo](items=items, errors=errors, changes=await self.recent(None, "system"))
+        return DevicesAnswer(
+            events=await self.going_on(), items=items, errors=errors, changes=await self.recent(None, "system")
+        )
+
+    async def going_on(self) -> list[str]:
+        """
+        What is going on in the network, for list_devices: each event (netgpt.events)
+        still going on, as far back as the poller's readings reach, and each over in the
+        last RECENT_CHANGES, a sentence each. Nothing at a moment, where the engine doesn't
+        poll, or where the store can't say, which leaves the rest of the answer.
+        """
+        poller = self.statistics
+        if self.moment is not None or poller is None:
+            return []
+        try:
+            found = await happened(poller, math.inf, await self.cabled())
+        except StoreError as error:
+            logger.warning("Reading what is going on failed: %s", error)
+            return []
+        return event_lines(found.events, poller.now(), RECENT_CHANGES)
 
     async def latest(self, table: Table) -> dict[str, Answer]:
         """
@@ -635,9 +657,17 @@ class Engine:
         """
         Each polled port on a cable, as (device, port), and the port at the cable's other
         end: from every device's LLDP, not only the ones asked about, since a cable is
-        found from either end.
+        found from either end. Where the poller keeps the tables' history, LLDP as it last
+        read it, at most a poll old: a device it couldn't read lately is no likelier to
+        answer now, and its cables are found from their far ends. Read now only when the
+        poller has nothing (no history, or before its first poll).
         """
-        neighbors, _ = await self.collect(None, "lldp_neighbors", optional=True)
+        known = await self.latest("lldp_neighbors")
+        if known:
+            neighbors = [row for answer in known.values() if isinstance(answer, list) for row in answer]
+        else:
+            neighbors, _ = await self.collect([device.name for device in self.inventory.devices], "lldp_neighbors",
+                                              optional=True)
         return cables(neighbors, await self.poller().ports())
 
     async def events(self, devices: list[str] | None = None, minutes: float = 60) -> Events:

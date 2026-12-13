@@ -40,7 +40,7 @@ const netdevices = (() => {
   const card = document.getElementById("devices-card");
   const button = document.getElementById("map-devices");
   const stage = document.getElementById("stage");
-  let listed = null; // /api/v1/devices's latest answer: {items, errors, changes}
+  let listed = null; // /api/v1/devices's latest answer: {events, items, errors, changes}; the card doesn't show the events yet
   let reading = null;
 
   function html(tag, className, text) {

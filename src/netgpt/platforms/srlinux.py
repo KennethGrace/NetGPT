@@ -198,6 +198,10 @@ class SRLinuxPlatform(Platform):
     # leaves out the queues' drops (on the WAN lab's IXR-D2Ls, 2026-12-10). NX-OS's in_packets leaves errors out (a
     # 9396PX's port with 222), and Junos's is its unicast, multicast, and broadcast packets, so the same is assumed.
     in_packets_count_errors = True
+    # A packet it has no route for is an input error on the port it arrived on: with the gremlin's auth cutting off the
+    # WAN lab's Ops datacenter (2026-12-13), hq-core's and branch's ports to users sending there counted 767 and 711
+    # over five polls, and ops-dc's port to its server 193 once it lost its routes, all stopping at the repair.
+    in_errors_include = "the packets it had no route for"
 
     def __init__(
         self,

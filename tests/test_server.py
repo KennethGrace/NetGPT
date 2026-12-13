@@ -352,6 +352,37 @@ async def changed_engine(inventory: Inventory) -> tuple[Engine, Poller]:
 
 
 @pytest.mark.anyio
+async def test_list_devices_opens_with_what_goes_on_and_says_so_only_where_the_server_polls(
+    inventory: Inventory, counter_reads: dict[str, int]
+) -> None:
+    engine, _ = await changed_engine(inventory)
+    unkept = Poller(inventory, platforms={"fake": FakePlatform}, interval=30, history=False)
+    told = {}
+    for name, server in (
+        ("history", build_server(engine)),
+        ("counters", build_server(Engine(inventory, platforms={"fake": FakePlatform}, statistics=unkept))),
+        ("plain", build_server(Engine(inventory, platforms={"fake": FakePlatform}))),
+    ):
+        async with Client(server) as client:
+            tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+            listed = await client.call_tool("list_devices", {})
+            told[name] = (tools["list_devices"].description or "", client.instructions or "", listed)
+    description, instructions, listed = told["history"]
+    assert list(listed.structured_content) == ["events", "items", "errors", "changes"]
+    [lost] = [line for line in listed.structured_content["events"] if "OSPF" in line]
+    assert lost.startswith("Going on, ") and "leaf1's OSPF neighbor 10.0.0.2" in lost
+    # The model reads the events before the devices.
+    assert listed.content[0].text.index(lost) < listed.content[0].text.index('"leaf1"')
+    assert "list_devices opens with events" in instructions
+    assert "a cable losing packets, an adjacency lost, a device unreachable or restarted." in " ".join(description.split())
+    description, instructions, _ = told["counters"]
+    assert "a cable losing packets." in " ".join(description.split()) and "an adjacency lost" not in description
+    description, instructions, listed = told["plain"]
+    assert "opens with events" not in description and "opens with events" not in instructions
+    assert listed.structured_content["events"] == []
+
+
+@pytest.mark.anyio
 async def test_a_table_s_answer_says_what_changed_lately_in_the_rows_asked_for(
     inventory: Inventory, counter_reads: dict[str, int]
 ) -> None:

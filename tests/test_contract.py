@@ -37,7 +37,7 @@ TOKEN = "correct-horse-battery-staple"
 # Each tool, called so that it answers on the fake platform, and the record it answers with: one record, a list of
 # them (which MCP sends under "result"), a collection (items and errors), or a table (a collection, and its changes).
 CALLS: dict[str, tuple[dict[str, Any], str, str]] = {
-    "list_devices": ({}, "DeviceInfo", "table"),
+    "list_devices": ({}, "DeviceInfo", "devices"),
     "show": ({"device": "leaf1", "command": "show version"}, "CommandOutput", "one"),
     "lldp_neighbors": ({}, "LldpNeighbor", "table"),
     "interfaces": ({}, "Interface", "table"),
@@ -87,8 +87,8 @@ async def test_every_record_a_tool_answers_with_is_in_the_contract(inventory: In
     defs = set(published()["$defs"])
     for tool in tools:
         output = tool.output_schema or {}
-        # A collection or table, or a list MCP wraps, is a shape of the records it holds, which are its $defs.
-        wrapper = re.fullmatch(r"(Collection|TableAnswer)\[\w+\]|\w+Output", output.get("title", ""))
+        # A collection or table, the devices' list, or a list MCP wraps, is a shape of the records it holds, which are its $defs.
+        wrapper = re.fullmatch(r"(Collection|TableAnswer)\[\w+\]|DevicesAnswer|\w+Output", output.get("title", ""))
         named = set(output.get("$defs", {})) | (set() if wrapper else {output.get("title")})
         assert named <= defs, f"{tool.name} answers with {sorted(named - defs)}, which the contract doesn't name"
 

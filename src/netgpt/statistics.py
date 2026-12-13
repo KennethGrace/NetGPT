@@ -410,6 +410,11 @@ class Poller:
             for device in inventory.devices
             if device.platform in platforms
         }
+        self._in_errors_include = {
+            device.name: platforms[device.platform].in_errors_include
+            for device in inventory.devices
+            if device.platform in platforms
+        }
         # Each device's error from its latest poll, while it keeps failing.
         self._errors: dict[str, str] = {}
         self._users = 0
@@ -574,6 +579,10 @@ class Poller:
     def errors_left_out(self, device: str) -> bool:
         """Whether a device's in_packets leaves out the packets that arrived with errors, so they are added to it."""
         return self._errors_left_out.get(device, True)
+
+    def in_errors_include(self, device: str) -> str | None:
+        """What a device's platform counts among its input errors besides damaged packets, if that is known."""
+        return self._in_errors_include.get(device)
 
     async def dropped_in_errors(self, device: str, port: str, since: float) -> dict[float, int]:
         """

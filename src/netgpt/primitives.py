@@ -63,21 +63,42 @@ class Collection(BaseModel, Generic[PrimitiveT]):
     errors: list[DeviceError] = Field(default_factory=list)
 
 
+# What a table's changes are, for every answer that has them.
+CHANGES_HELP = (
+    f"What changed in these rows over the {RECENT_CHANGES / 60:g} minutes before the answer's moment (now, unless it was "
+    "asked for as it was at another), oldest first, as NetGPT found reading the table every poll: each row that came, "
+    "went, or changed, and when, in a sentence. Empty when nothing did, or when NetGPT keeps no history."
+)
+
+
 class TableAnswer(Collection[PrimitiveT], Generic[PrimitiveT]):
     """
     A table from every device asked, as a Collection, and what changed lately in the
     rows asked for, from the history NetGPT keeps by reading the table every poll.
     """
 
-    changes: list[str] = Field(
+    changes: list[str] = Field(default_factory=list, description=CHANGES_HELP)
+
+
+class DevicesAnswer(BaseModel):
+    """
+    The inventory's devices, as list_devices answers: what is going on in the network
+    first, since it is most questions' first call, then the devices as a TableAnswer
+    of DeviceInfo has them.
+    """
+
+    events: list[str] = Field(
         default_factory=list,
         description=(
-            f"What changed in these rows over the {RECENT_CHANGES / 60:g} minutes before the answer's moment (now, unless "
-            "it was asked for as it was at another), oldest first, as NetGPT found reading the table every poll: each "
-            "row that came, went, or changed, and when, in a sentence. Empty when nothing did, or when NetGPT keeps no "
-            "history."
+            "What is going on in the network, as NetGPT found it in what it polls, a sentence each with when: a port "
+            "down or flapping, busy, or counting errors, a cable losing packets, and with the tables' history, an "
+            "adjacency lost, a device unreachable or restarted. First what goes on now, the earliest begun first, then "
+            f"what was over in the last {RECENT_CHANGES / 60:g} minutes. Empty when nothing is, or when NetGPT doesn't poll."
         ),
     )
+    items: list[DeviceInfo] = Field(default_factory=list)
+    errors: list[DeviceError] = Field(default_factory=list)
+    changes: list[str] = Field(default_factory=list, description=CHANGES_HELP)
 
 
 class CommandOutput(BaseModel):

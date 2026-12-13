@@ -13,6 +13,9 @@ themselves, a sentence each.
 - errors: a port counted errors one way in more than one poll, no further apart than
   APART. One errored poll is a blip. A platform's queue drops counted among its
   output errors (SR Linux's) are taken out, as the traffic does: they are discards.
+  Where a platform counts more than damaged packets among its input errors (SR Linux
+  counts the packets it had no route for), the event says so: a network cut off shows
+  as errors where its traffic arrives.
 - loss: one end of a cable sent more than the other counted arriving, beyond the two
   ends' margin, over the RECENT_LOSS before each of LOSS_POLLS polls in a row: what
   the page's map warns of, measured at every poll. Lost packets stay lost, so a real
@@ -35,6 +38,9 @@ Events are worked out again from what is kept whenever they are asked for, as th
 tables' changes are, so every face gets the same ones, and a store that keeps its
 polls keeps them across a restart. The counters are read poll by poll, so the window
 reaches back at most MOST_POINTS polls.
+
+event_lines is what the model reads of them in list_devices: what is going on, and
+what was over lately, a sentence each with when.
 """
 
 from __future__ import annotations
@@ -47,7 +53,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from netgpt.history import HISTORY, Row, Snapshot, canonical, clock, key_of, normal, row_name
+from netgpt.history import HISTORY, RECENT_CHANGES, Row, Snapshot, ago, canonical, clock, key_of, normal, row_name
 from netgpt.primitives import RecentLoss
 from netgpt.statistics import RECENT_LOSS, Packets, Poller, packets, paired, poll_by_poll, recent_loss, speed_name
 from netgpt.store import Rate, Sample, rate
@@ -280,10 +286,14 @@ def busy(device: str, port: str, spans: Sequence[Interval], now: float) -> list[
     return events
 
 
-def errors(device: str, port: str, spans: Sequence[Interval], now: float, dropped: dict[float, int]) -> list[Event]:
+def errors(
+    device: str, port: str, spans: Sequence[Interval], now: float, dropped: dict[float, int], include: str | None = None,
+) -> list[Event]:
     """
     Each run of polls in which a port counted errors one way, in at least ERROR_POLLS
-    of them: output errors less the queue drops its platform counts among them.
+    of them: output errors less the queue drops its platform counts among them. include
+    is what the platform counts among its input errors besides damaged packets, which an
+    input run says.
     """
     times = [(found.start, found.end) for found in spans]
     events = []
@@ -300,6 +310,9 @@ def errors(device: str, port: str, spans: Sequence[Interval], now: float, droppe
             earliest, began, ended = timing(times, first, last, now, APART)
             total = sum(counts[first : last + 1])
             named = "input" if direction == "in" else "output"
+            says = f"{device}'s {port} counted {total:,} {named} errors in {polls} polls"
+            if direction == "in" and include is not None:
+                says += f"; {device} counts {include} among its input errors, not only damaged packets"
             errored = [index for index in range(first, last + 1) if flags[index]]
             evidence = [
                 f"Between {clock(spans[index].start, now)} and {clock(spans[index].end, now)} UTC, {device}:{port} counted "
@@ -309,7 +322,7 @@ def errors(device: str, port: str, spans: Sequence[Interval], now: float, droppe
             events.append(Event(
                 kind="errors", device=device, interface=port, direction=direction, far_end=None, subject=f"{device}:{port}",
                 earliest=earliest, began=began, ended=ended,
-                says=f"{device}'s {port} counted {total:,} {named} errors in {polls} polls",
+                says=says,
                 evidence=evidence,
             ))
     return events
@@ -317,15 +330,18 @@ def errors(device: str, port: str, spans: Sequence[Interval], now: float, droppe
 
 def port_events(
     device: str, port: str, samples: Sequence[Sample], since: float, now: float, longest: float,
-    dropped: dict[float, int] | None = None,
+    dropped: dict[float, int] | None = None, include: str | None = None,
 ) -> list[Event]:
-    """What happened on one port after a moment, from its samples: going down, flapping, busy, and errors."""
+    """
+    What happened on one port after a moment, from its samples: going down, flapping, busy, and errors, where include
+    is what its platform counts among its input errors besides damaged packets.
+    """
     spans = intervals(samples, since, longest)
     return [
         *went_down(device, port, samples, since, now),
         *flapped(device, port, spans, now),
         *busy(device, port, spans, now),
-        *errors(device, port, spans, now, dropped or {}),
+        *errors(device, port, spans, now, dropped or {}, include),
     ]
 
 
@@ -526,7 +542,7 @@ async def happened(poller: Poller, minutes: float, cables: dict[tuple[str, str],
     for device, port in await poller.ports():
         samples = read[(device, port)] = await poller.store.samples(device, port, since)
         dropped = await poller.dropped_in_errors(device, port, since)
-        found.extend(port_events(device, port, samples, since, now, poller.longest, dropped))
+        found.extend(port_events(device, port, samples, since, now, poller.longest, dropped, poller.in_errors_include(device)))
     for near, far in cables.items():
         if read.get(near) and read.get(far):
             sent = packets(read[near], poller.longest, poller.errors_left_out(near[0]))
@@ -540,3 +556,32 @@ async def happened(poller: Poller, minutes: float, cables: dict[tuple[str, str],
     begins = min(firsts, default=now)
     found.sort(key=lambda event: (event.began, event.device, event.kind))
     return Events(minutes=seconds / 60, begins=begins if begins > since else None, events=found)
+
+
+def event_lines(events: Sequence[Event], now: float, within: float = RECENT_CHANGES) -> list[str]:
+    """
+    What is going on, as the model reads it first in list_devices: each event still
+    going on, the earliest begun first, then each over in the last within seconds, the
+    latest over last, a sentence each with when, on UTC's clock as the changes give it.
+    An event already so at the first reading looked at says so, rather than when.
+    """
+    def began(event: Event) -> str:
+        if event.earliest is None:
+            return f"began before {clock(event.began, now)} UTC, the earliest reading NetGPT looked at"
+        return f"began {ago(now - event.began)}, between {clock(event.earliest, now)} and {clock(event.began, now)} UTC"
+
+    lines = [f"Going on, {began(event)}: {event.says}."
+             for event in sorted((event for event in events if event.ended is None), key=lambda event: event.began)]
+    over = sorted(
+        (event for event in events if event.ended is not None and now - event.ended <= within),
+        key=lambda event: (event.ended or 0.0, event.began),
+    )
+    for event in over:
+        ended = event.ended or now
+        if event.kind == "restarted":
+            # A restart is over when it is seen: when it happened is all there is to say.
+            when = began(event).removeprefix("began ")
+            lines.append(f"{when[:1].upper()}{when[1:]}: {event.says}.")
+        else:
+            lines.append(f"Ended {ago(now - ended)}, by {clock(ended, now)} UTC (it {began(event)}): {event.says}.")
+    return lines

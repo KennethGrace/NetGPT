@@ -17,7 +17,7 @@ from fakes import CabledPlatform, ChangingPlatform, FakePlatform
 from netgpt.api import build_api
 from netgpt.engine import Engine, RequestError
 from netgpt.events import (
-    APART, Event, adjacencies, loss_events, port_events, restarts, table_events, unreachable,
+    APART, Event, adjacencies, event_lines, loss_events, port_events, restarts, table_events, unreachable,
 )
 from netgpt.history import Snapshot, digest, stable
 from netgpt.inventory import Inventory, InventoryError
@@ -122,6 +122,19 @@ def test_errors_in_one_poll_are_a_blip_and_errors_in_two_polls_not_long_apart_ar
     assert event.says == "hq-core's ethernet-1/1 counted 7 input errors in 2 polls"
 
 
+def test_input_errors_say_what_else_the_platform_counts_among_them_where_that_is_known() -> None:
+    twice = polls(5, in_errors=[0, 3, 3, 7, 7])
+    include = "the packets it had no route for"
+    [event] = port_events("hq-core", "ethernet-1/1", twice, since=-1, now=120, longest=LONGEST, include=include)
+    assert event.says == (
+        "hq-core's ethernet-1/1 counted 7 input errors in 2 polls; hq-core counts the packets it had no route for among "
+        "its input errors, not only damaged packets"
+    )
+    sent = polls(5, out_errors=[0, 3, 3, 7, 7])
+    [out] = port_events("hq-core", "ethernet-1/1", sent, since=-1, now=120, longest=LONGEST, include=include)
+    assert out.says == "hq-core's ethernet-1/1 counted 7 output errors in 2 polls"
+
+
 def test_output_errors_that_are_the_queues_drops_are_not_errors() -> None:
     samples = polls(4, out_errors=[0, 3, 6, 9])
     dropped = {30.0: 3, 60.0: 3, 90.0: 3}
@@ -217,6 +230,96 @@ def test_a_device_that_says_it_started_later_restarted() -> None:
     # A start worked out from an uptime can move a second between reads.
     nudged = [snapshot("system", 0, 60, [system(before)]), snapshot("system", 90, 150, [system(before.replace(second=2))])]
     assert table_events(nudged, since=-1, now=150) == []
+
+
+# ── what the model reads first ─────────────────────────────────────────────
+def on_the_13th(time: str) -> float:
+    """A moment on 2026-12-13, on UTC's clock."""
+    hours, minutes, seconds = (int(part) for part in time.split(":"))
+    return datetime(2026, 12, 13, hours, minutes, seconds, tzinfo=UTC).timestamp()
+
+
+def told(kind: str, says: str, earliest: str | None, began: str, ended: str | None = None) -> Event:
+    return Event(
+        kind=kind, device="hq-core", interface=None, direction=None, far_end=None, subject=says,  # type: ignore[arg-type]
+        earliest=None if earliest is None else on_the_13th(earliest), began=on_the_13th(began),
+        ended=None if ended is None else on_the_13th(ended), says=says, evidence=[],
+    )
+
+
+def test_the_model_reads_what_goes_on_the_earliest_begun_first_then_what_was_over_in_the_last_15_minutes() -> None:
+    lost = "ops-core's OSPF neighbor 10.0.0.4 on ethernet-1/3.0 was full, then gone"
+    errors = "hq-core's ethernet-1/10 counted 767 input errors in 5 polls"
+    loss = "hq-core:ethernet-1/20 counted fewer packets arriving than branch:ethernet-1/1 sent: at most 2.88%"
+    restarted = "branch restarted: it says it started at 2026-12-13 18:33:05 UTC"
+    events = [
+        told("adjacency_down", lost, "18:37:25", "18:37:55"),
+        told("errors", errors, None, "18:20:00"),
+        told("loss", loss, "18:30:24", "18:30:54", "18:36:54"),
+        # Over more than 15 minutes ago, so left out.
+        told("port_down", "hq-core's ethernet-1/2 went down, and came back up", "18:10:00", "18:10:30", "18:24:59"),
+        told("restarted", restarted, "18:32:50", "18:33:20", "18:33:20"),
+    ]
+    assert event_lines(events, now=on_the_13th("18:40:00")) == [
+        f"Going on, began before 18:20:00 UTC, the earliest reading NetGPT looked at: {errors}.",
+        f"Going on, began 2 minutes ago, between 18:37:25 and 18:37:55 UTC: {lost}.",
+        f"7 minutes ago, between 18:32:50 and 18:33:20 UTC: {restarted}.",
+        f"Ended 3 minutes ago, by 18:36:54 UTC (it began 9 minutes ago, between 18:30:24 and 18:30:54 UTC): {loss}.",
+    ]
+    assert event_lines([], now=on_the_13th("18:40:00")) == []
+
+
+@pytest.mark.anyio
+async def test_the_list_of_devices_opens_with_what_goes_on_and_keeps_what_ended_for_15_minutes(
+    inventory: Inventory, counter_reads: dict[str, int]
+) -> None:
+    ChangingPlatform.changed = False
+    now = [1000.0]
+    poller = Poller(inventory, platforms={"fake": ChangingPlatform}, interval=30, clock=lambda: now[0])
+    await poller.poll()
+    ChangingPlatform.changed, now[0] = True, 1030.0
+    await poller.poll()
+    engine = Engine(inventory, platforms={"fake": ChangingPlatform}, statistics=poller)
+
+    async def ospf() -> list[str]:
+        # The fake ports count input errors on every read too, which are events of their own.
+        return [line for line in (await engine.described()).events if "OSPF" in line]
+
+    [going] = await ospf()
+    assert going.startswith("Going on, began less than a minute ago, between 00:16:40 and 00:17:10 UTC: leaf1's ")
+    ChangingPlatform.changed, now[0] = False, 1060.0
+    await poller.poll()
+    [ended] = await ospf()
+    assert ended.startswith("Ended less than a minute ago, by 00:17:40 UTC (it began less than a minute ago, between ")
+    # The past answers as it was, with no events: they are now's.
+    assert (await engine.at("00:17:10").described()).events == []
+    now[0] = 1060.0 + 15 * 60 + 1
+    assert await ospf() == []
+    assert (await Engine(inventory, platforms={"fake": ChangingPlatform}).described()).events == []
+
+
+class NoRoutePlatform(CabledPlatform):
+    """The cabled platform, counting the packets it has no route for among its input errors, as SR Linux does."""
+
+    in_errors_include = "the packets it had no route for"
+
+
+@pytest.mark.anyio
+async def test_the_list_of_devices_says_where_input_errors_may_be_packets_with_no_route(
+    inventory: Inventory, counter_reads: dict[str, int]
+) -> None:
+    now = [1000.0]
+    for platform, noted in ((CabledPlatform, False), (NoRoutePlatform, True)):
+        counter_reads.clear()
+        poller = Poller(inventory, platforms={"fake": platform}, interval=30, clock=lambda: now[0])
+        for _ in range(10):
+            await poller.poll()
+            now[0] += 30
+        events = (await Engine(inventory, platforms={"fake": platform}, statistics=poller).described()).events
+        [errors] = [line for line in events if "input errors" in line]
+        [loss] = [line for line in events if "fewer packets arriving" in line]
+        assert errors.startswith("Going on, ") and loss.startswith("Going on, ")
+        assert ("leaf2 counts the packets it had no route for among its input errors" in errors) is noted
 
 
 # ── through the engine and the API ─────────────────────────────────────────

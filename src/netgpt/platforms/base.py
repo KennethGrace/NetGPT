@@ -69,6 +69,9 @@ class Platform(ABC):
     # Whether in_packets counts the packets that arrived with errors too. If not, they are added back to tell what
     # arrived over a cable from what never did.
     in_packets_count_errors: ClassVar[bool] = False
+    # What the platform counts among its input errors besides damaged packets, if anything is known to be: an error run
+    # there isn't only a cable or optic, and the events say so.
+    in_errors_include: ClassVar[str | None] = None
 
     def __init__(self, device: Device, credentials: Credentials) -> None:
         if device.tls_ca is not None and not device.tls_ca.is_file():

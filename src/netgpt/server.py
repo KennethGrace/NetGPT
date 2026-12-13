@@ -21,6 +21,7 @@ import logging
 import os
 import re
 import sys
+import textwrap
 from collections import Counter
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
 from contextvars import ContextVar
@@ -47,7 +48,7 @@ from netgpt.primitives import (
     BgpSession,
     Collection,
     CommandOutput,
-    DeviceInfo,
+    DevicesAnswer,
     Interface,
     InterfaceTraffic,
     LldpNeighbor,
@@ -86,7 +87,8 @@ interface_traffic reads the interface counters NetGPT polls every {interval:g} s
 sends and receives, now, on average, and at its busiest, how busy it is as a share of its speed, the
 errors, discards, and link flaps counted, which output queues dropped packets for lack of room, and on a
 cable between two devices NetGPT polls, how many packets one end sent that the other never counted
-arriving, over a window that reaches back as far as {reach}.
+arriving, over a window that reaches back as far as {reach}. list_devices opens with events: what is going on
+in the network, as NetGPT found it in what it polls, and what was over in the last {recent}.
 """
 
 HISTORY_INSTRUCTIONS = """\
@@ -116,6 +118,25 @@ change, and refer to it rather than listing numbers. The map shows traffic too: 
 for each direction, colored by its share of the port's speed and labeled with its rate, and a warning sign
 with a count on any port that counted errors in the last 5 minutes. Selecting a link or device charts it.
 """
+
+# What list_devices' answer opens with, where the server polls.
+LIST_EVENTS = (
+    "The answer opens with events: what is going on in the network, as NetGPT found it in what it polls, and what was "
+    "over in the last {recent}, a sentence each with when: a port down or flapping, busy, or counting errors, a cable "
+    "losing packets{kept}."
+)
+# The events only the tables' history shows.
+KEPT_EVENTS = ", an adjacency lost, a device unreachable or restarted"
+
+
+def with_events(doc: str, statistics: Poller | None) -> str:
+    """list_devices' description: its docstring, and where the server polls, what its answer opens with, in its style."""
+    if statistics is None:
+        return doc
+    told = LIST_EVENTS.format(recent=duration(RECENT_CHANGES), kept=KEPT_EVENTS if statistics.history else "")
+    lines = textwrap.wrap(told, 110)
+    return doc.rstrip() + "".join(f"\n        {line}" for line in lines) + "\n        "
+
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, idempotent_hint=True, open_world_hint=True)
 
@@ -340,7 +361,13 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
     statistics = engine.statistics
     instructions = (
         INSTRUCTIONS
-        + (STATISTICS_INSTRUCTIONS.format(interval=statistics.interval, reach=duration(statistics.reach)) if statistics else "")
+        + (
+            STATISTICS_INSTRUCTIONS.format(
+                interval=statistics.interval, reach=duration(statistics.reach), recent=duration(RECENT_CHANGES)
+            )
+            if statistics
+            else ""
+        )
         + (
             HISTORY_INSTRUCTIONS.format(
                 interval=statistics.interval, recent=duration(RECENT_CHANGES), reach=duration(statistics.store.history_reach),
@@ -390,8 +417,7 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
         """A tool that answers for a moment (at) where the engine keeps the tables' history, and for now alone elsewhere."""
         return tool if statistics is not None and statistics.history else without_at(tool)
 
-    @server.tool(annotations=READ_ONLY)
-    async def list_devices() -> TableAnswer[DeviceInfo]:
+    async def list_devices() -> DevicesAnswer:
         """
         List the devices NetGPT can query, with their platform, address, and role, and what each says about itself
         (system): the hostname it goes by, its hardware model, operating system and version, serial number, when it
@@ -400,6 +426,8 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
         """
         with answered():
             return await engine.described()
+
+    server.tool(annotations=READ_ONLY, description=with_events(list_devices.__doc__ or "", statistics))(list_devices)
 
     @server.tool(annotations=READ_ONLY)
     async def show(device: str, command: str) -> CommandOutput:

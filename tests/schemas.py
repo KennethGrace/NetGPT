@@ -19,7 +19,7 @@ def published() -> dict[str, Any]:
 
 
 def check(record: str, value: object, shape: str = "one") -> None:
-    """Fail unless the value is the record (or a list, collection, or table of them) as the published schema has it."""
+    """Fail unless the value is the record (or a list, collection, table, or devices' list of them) as the schema has it."""
     defs = published()["$defs"]
     assert record in defs, f"{record} is not in the contract"
     one = {"$ref": f"#/$defs/{record}"}
@@ -43,6 +43,17 @@ def check(record: str, value: object, shape: str = "one") -> None:
                 "changes": {"type": "array", "items": {"type": "string"}},
             },
             "required": ["items", "errors", "changes"],
+        },
+        # The list of devices: a table of them, opened by what is going on in the network.
+        "devices": {
+            "type": "object",
+            "properties": {
+                "events": {"type": "array", "items": {"type": "string"}},
+                "items": {"type": "array", "items": one},
+                "errors": {"type": "array", "items": {"$ref": "#/$defs/DeviceError"}},
+                "changes": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["events", "items", "errors", "changes"],
         },
     }[shape]
     errors = sorted(Draft202012Validator({**expected, "$defs": defs}).iter_errors(value), key=str)
