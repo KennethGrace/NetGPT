@@ -357,6 +357,7 @@ netgpt-engine --inventory lab/wan/inventory.yml --listen 127.0.0.1:8081   # --st
 | `traffic?device=…&minutes=5` | `Traffic`: every polled port's latest rates and recent errors. |
 | `chart?port=…&metric=traffic\|percent\|errors&minutes=15` | `Chart`: ports' rates over the window, with links named `device--device`. |
 | `changes?device=…&table=…&minutes=60` | `Changes`: what changed in the tables over the window, each change with the row as it was and is, the fields that changed, and the two reads it came between; and the gaps. Only while NetGPT keeps the history. |
+| `events?device=…&minutes=60` | `Events`: what happened on the network over the window, oldest first: a port that went down, flapped, ran over 80% of its speed one way, or counted errors in more than one poll; a cable that lost more than its margin over 5 minutes at two polls in a row; an OSPF adjacency that left full or a BGP session that left established; a device that couldn't be read or restarted. Each says the readings on either side of it, when it ended (null while it goes on), and the readings that showed it. The counters are read poll by poll, so it reaches back at most 400 polls. Only while NetGPT polls. |
 | `schema` | The schema itself. |
 
 While NetGPT keeps the tables' history, the topology, path, view, and table routes take `at`, a moment, and answer as the network was then ([Tools](#tools) says how to name one); a view says its moment in `at`.

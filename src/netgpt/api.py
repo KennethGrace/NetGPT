@@ -19,8 +19,8 @@ engine's issuer, as a bearer token (Authorization: Bearer ...) from a program, o
 the page's cookie from the browser. There is no CORS: a frontend's browser app
 reaches the API through its own backend, which holds the login. A
 request the engine won't answer gets a Refusal that says why, in the tools' words:
-400 for the request, 401 without a login, 404 for a route that isn't one (traffic
-and chart are routes only while the engine polls), 405 for the wrong method, 501
+400 for the request, 401 without a login, 404 for a route that isn't one (traffic,
+chart, and events are routes only while the engine polls), 405 for the wrong method, 501
 for a command the device's platform can't run yet, 502 when the device fails it,
 and 503 when the store fails. A command's body must be JSON, so a form on another
 site can't send one. v1 is the API's own version: new records and fields stay in
@@ -156,6 +156,11 @@ class ChangesQuery(Query):
     device: list[str] = Field(default_factory=list)
     minutes: float = Field(60.0, gt=0)
     table: list[str] = Field(default_factory=list)
+
+
+class EventsQuery(Query):
+    device: list[str] = Field(default_factory=list)
+    minutes: float = Field(60.0, gt=0)
 
 
 class ChartQuery(Query):
@@ -353,6 +358,10 @@ def build_api(engine: Engine, access: str | Access, shared: SharedReads | None =
         asked = parse(ChangesQuery, request)
         return await engine.changes(asked.device or None, asked.minutes, asked.table or None)
 
+    async def events(request: Request, engine: Engine) -> BaseModel:
+        asked = parse(EventsQuery, request)
+        return await engine.events(asked.device or None, asked.minutes)
+
     async def contract_schema(request: Request, engine: Engine) -> dict[str, Any]:
         parse(Query, request)
         return schema
@@ -372,9 +381,10 @@ def build_api(engine: Engine, access: str | Access, shared: SharedReads | None =
 
     routes = [route("/devices", devices), route("/topology", topology), route("/path", path), route("/view", view)]
     routes.append(route("/tables/{table}", table))
-    # Traffic and charts are the poller's, so an engine that doesn't poll has none, as its MCP server has no tools for them.
+    # Traffic, charts, and events are the poller's, so an engine that doesn't poll has none, as its MCP server has no
+    # tools for traffic and charts.
     if engine.statistics is not None:
-        routes += [route("/traffic", traffic), route("/chart", chart)]
+        routes += [route("/traffic", traffic), route("/chart", chart), route("/events", events)]
     # So is the history of the tables, which the poller keeps unless told not to.
     if engine.statistics is not None and engine.statistics.history:
         routes.append(route("/changes", changes))

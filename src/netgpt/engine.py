@@ -39,6 +39,7 @@ import icmplib
 from pydantic import BaseModel
 
 from netgpt import filters
+from netgpt.events import Events, happened
 from netgpt.forwarding import ForwardingPath, trace_path
 from netgpt.guard import GuardError
 from netgpt.history import (
@@ -626,11 +627,37 @@ class Engine:
         ports = filters.ports(interface)
         names = [self.inventory.name_of(name) for name in devices] if devices else None
         poller = self.poller()
-        # Every device's LLDP, not only the ones asked about: a cable is found from either end.
-        neighbors, _ = await self.collect(None, "lldp_neighbors", optional=True)
-        items, errors = await poller.traffic(names, minutes, cables(neighbors, await poller.ports()))
+        items, errors = await poller.traffic(names, minutes, await self.cabled())
         kept = [item for item in items if filters.on_port(ports, item.interface)]
         return Collection[InterfaceTraffic](items=kept, errors=errors)
+
+    async def cabled(self) -> dict[tuple[str, str], tuple[str, str]]:
+        """
+        Each polled port on a cable, as (device, port), and the port at the cable's other
+        end: from every device's LLDP, not only the ones asked about, since a cable is
+        found from either end.
+        """
+        neighbors, _ = await self.collect(None, "lldp_neighbors", optional=True)
+        return cables(neighbors, await self.poller().ports())
+
+    async def events(self, devices: list[str] | None = None, minutes: float = 60) -> Events:
+        """
+        What happened on the network over the last minutes (netgpt.events): on the
+        devices named, or every one, where a cable's loss counts for both its ends.
+        Raises RequestError if the engine doesn't poll, InventoryError for a device not
+        in the inventory, and StoreError if the store fails.
+        """
+        poller = self.poller()
+        if minutes <= 0:
+            raise RequestError("minutes is how far back to look, and more than 0.")
+        names = {self.inventory.get(name).name for name in devices} if devices else None
+        found = await happened(poller, minutes, await self.cabled())
+        if names is not None:
+            found.events = [
+                event for event in found.events
+                if event.device in names or (event.far_end is not None and event.far_end.split(":", 1)[0] in names)
+            ]
+        return found
 
     # The history of the tables, which the poller reads every poll.
 

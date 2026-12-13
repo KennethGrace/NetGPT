@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "NetGPT",
-  "description": "Every record NetGPT sends outside itself, in the shape it sends them: the views the page's map draws, charts and the map's traffic, what changed in the devices' tables, the records the tools return, and the API's refusals. Each record is under $defs, by name. Every property is always sent; one that can be empty is null then. A tool that asks several devices returns {\"items\": [records], \"errors\": [DeviceError]}, so one device's failure leaves the rest of the answer. A table NetGPT keeps the history of (lldp_neighbors, interfaces, routes, bgp_sessions, ospf_neighbors, ospf_interfaces, and system) adds \"changes\": what changed lately in the rows asked for, oldest first, a sentence each, and so does the list of devices, for what changed in their systems.",
+  "description": "Every record NetGPT sends outside itself, in the shape it sends them: the views the page's map draws, charts and the map's traffic, what changed in the devices' tables, what happened on the network (events: a port down, an adjacency lost, a cable losing packets), the records the tools return, and the API's refusals. Each record is under $defs, by name. Every property is always sent; one that can be empty is null then. A tool that asks several devices returns {\"items\": [records], \"errors\": [DeviceError]}, so one device's failure leaves the rest of the answer. A table NetGPT keeps the history of (lldp_neighbors, interfaces, routes, bgp_sessions, ospf_neighbors, ospf_interfaces, and system) adds \"changes\": what changed lately in the rows asked for, oldest first, a sentence each, and so does the list of devices, for what changed in their systems.",
   "version": "0.5.0",
   "$defs": {
     "ArpEntry": {
@@ -483,6 +483,155 @@
         "system"
       ],
       "title": "DeviceInfo",
+      "type": "object"
+    },
+    "Event": {
+      "description": "Something that happened on the network, as NetGPT found it in what it polls: a\nchange, or a measure past its threshold, between two readings.",
+      "properties": {
+        "kind": {
+          "description": "port_down, flapped (down and back up between two polls), busy (more than 80% of the port's speed one way), errors (counted in more than one poll), loss (a cable losing more than its margin), adjacency_down (an OSPF neighbor that left full, or a BGP session that left established), unreachable, or restarted.",
+          "enum": [
+            "port_down",
+            "flapped",
+            "busy",
+            "errors",
+            "loss",
+            "adjacency_down",
+            "unreachable",
+            "restarted"
+          ],
+          "type": "string"
+        },
+        "device": {
+          "description": "The device it happened on: for a cable's loss, the end that sent what was lost.",
+          "type": "string"
+        },
+        "interface": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The port or interface it is about, if any: for an adjacency, the device's interface that heard the neighbor."
+        },
+        "direction": {
+          "anyOf": [
+            {
+              "enum": [
+                "in",
+                "out"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which way, for a port's traffic or errors: in, arriving at the port, or out, sent from it. A cable's loss is out from device."
+        },
+        "far_end": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For a cable's loss, the cable's other end as device:port, which counted less arriving than device sent."
+        },
+        "subject": {
+          "description": "What it is about, in words, for example OSPF neighbor 10.0.0.2 on ethernet-1/1.0.",
+          "type": "string"
+        },
+        "earliest": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last reading before it that showed things as they were, in seconds since the epoch; null if it was already so at the first reading NetGPT has."
+        },
+        "began": {
+          "description": "The first reading that showed it: it began between earliest and began.",
+          "type": "number"
+        },
+        "ended": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The first reading that showed it over; null while it goes on. A restart is over when it is seen."
+        },
+        "says": {
+          "description": "The event in a sentence.",
+          "type": "string"
+        },
+        "evidence": {
+          "description": "The readings that showed it, a sentence each, with their times on UTC's clock.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "device",
+        "interface",
+        "direction",
+        "far_end",
+        "subject",
+        "earliest",
+        "began",
+        "ended",
+        "says",
+        "evidence"
+      ],
+      "title": "Event",
+      "type": "object"
+    },
+    "Events": {
+      "description": "What happened on the network over a window, worked out from what NetGPT polls, oldest first.",
+      "properties": {
+        "minutes": {
+          "description": "How far back the window reaches.",
+          "type": "number"
+        },
+        "begins": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When what NetGPT polled begins, in seconds since the epoch, if inside the window: nothing before it is known. null when it reaches back past the window."
+        },
+        "events": {
+          "items": {
+            "$ref": "#/$defs/Event"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "minutes",
+        "begins",
+        "events"
+      ],
+      "title": "Events",
       "type": "object"
     },
     "FieldChange": {

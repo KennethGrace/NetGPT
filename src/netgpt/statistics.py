@@ -184,16 +184,7 @@ def cable_loss(
     never by less than a packet, since a packet is counted whole on either side of a
     refresh. That is the margin.
     """
-    ends = [interval.end for interval in received]
-    pairs: list[tuple[Packets, Packets]] = []
-    for one in sent:
-        index = bisect.bisect_left(ends, one.end)
-        for other in received[max(0, index - 1) : index + 1]:
-            # The same two polls, at each end: half the shorter interval is far closer than the next poll.
-            near = min(one.end - one.start, other.end - other.start) / 2
-            if abs(other.end - one.end) < near and abs(other.start - one.start) < near:
-                pairs.append((one, other))
-                break
+    pairs = paired(sent, received)
     if not pairs:
         return None
     total_sent, total_arrived, margin = measured(pairs)
@@ -211,6 +202,21 @@ def cable_loss(
         margin_percent=loss_percent(margin, total_sent, 2),
         recent=recent_loss(latest) if latest and len(latest) < len(pairs) else None,
     )
+
+
+def paired(sent: Sequence[Packets], received: Sequence[Packets]) -> list[tuple[Packets, Packets]]:
+    """Each interval one end of a cable measured, beside the other end's interval between the same two polls, oldest first."""
+    ends = [interval.end for interval in received]
+    pairs: list[tuple[Packets, Packets]] = []
+    for one in sent:
+        index = bisect.bisect_left(ends, one.end)
+        for other in received[max(0, index - 1) : index + 1]:
+            # The same two polls, at each end: half the shorter interval is far closer than the next poll.
+            near = min(one.end - one.start, other.end - other.start) / 2
+            if abs(other.end - one.end) < near and abs(other.start - one.start) < near:
+                pairs.append((one, other))
+                break
+    return pairs
 
 
 def measured(pairs: Sequence[tuple[Packets, Packets]]) -> tuple[int, int, float]:
@@ -564,6 +570,23 @@ class Poller:
             device, port, rates, latest, last[-1].counters.oper_state if last else None, drops,
             self._drops_counted_in.get(device),
         )
+
+    def errors_left_out(self, device: str) -> bool:
+        """Whether a device's in_packets leaves out the packets that arrived with errors, so they are added to it."""
+        return self._errors_left_out.get(device, True)
+
+    async def dropped_in_errors(self, device: str, port: str, since: float) -> dict[float, int]:
+        """
+        What a port's queues dropped in each interval between polls since a moment, by
+        when the interval ended, where its platform counts its queues' drops among its
+        output errors too (SR Linux), so they can be taken out of them; nothing where not.
+        """
+        if self._drops_counted_in.get(device) != "out_errors":
+            return {}
+        found: dict[float, int] = {}
+        for queue in await self.store.queue_rates(device, port, since):
+            found[queue.end] = found.get(queue.end, 0) + queue.dropped_packets
+        return found
 
     async def losses(
         self, ports: list[tuple[str, str]], cables: dict[tuple[str, str], tuple[str, str]], since: float

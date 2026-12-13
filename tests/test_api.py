@@ -39,6 +39,7 @@ ROUTES: dict[str, tuple[dict[str, Any], str, str]] = {
     "/view": ({"focus": "198.51.100.11", "source": "198.51.100.11", "destination": "203.0.113.5"}, "View", "one"),
     "/traffic": ({}, "Traffic", "one"),
     "/chart": ({"port": "leaf1"}, "Chart", "one"),
+    "/events": ({}, "Events", "one"),
 }
 # Each command, with a body it runs on the fake platform, and the record it answers with.
 COMMANDS: dict[str, tuple[dict[str, Any], str, str]] = {
@@ -46,7 +47,7 @@ COMMANDS: dict[str, tuple[dict[str, Any], str, str]] = {
     "/ping": ({"device": "leaf1", "destination": "192.0.2.1"}, "PingResult", "one"),
     "/ping_sweep": ({"network": "192.0.2.0/29", "device": "leaf1"}, "PingResult", "collection"),
 }
-READS = "The reads (GET) are devices, topology, path, view, tables/{table}, traffic, chart, schema"
+READS = "The reads (GET) are devices, topology, path, view, tables/{table}, traffic, chart, events, schema"
 # Each table, by its route, and the record its rows are.
 TABLE_RECORDS = {
     "lldp_neighbors": "LldpNeighbor", "interfaces": "Interface", "mac_table": "MacEntry", "arp_table": "ArpEntry",
