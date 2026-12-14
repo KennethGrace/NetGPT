@@ -21,7 +21,7 @@ import asyncssh
 
 from netgpt.guard import JUNIPER_JUNOS
 from netgpt.inventory import Credentials, Device
-from netgpt.platforms.base import Platform, PlatformError, lldp_off
+from netgpt.platforms.base import Platform, PlatformError, aggregated, lldp_off
 from netgpt.platforms.ssh import TIMEOUT, SshLogin
 from netgpt.primitives import (
     ArpEntry,
@@ -414,12 +414,17 @@ class JunosPlatform(Platform):
         terse = await self._rpc("<get-interface-information><terse/></get-interface-information>")
         instance_of = await self._instances()
         found = []
+        members: list[tuple[str, str, str | None]] = []
         for logical in terse.iter("logical-interface"):
             name = text_of(logical, "name")
             instance = instance_of.get(name or "")
             if not name or self._internal(name, instance):
                 continue
             families = {text_of(family, "address-family-name"): family for family in logical.findall("address-family")}
+            if (bundle := text_of(families.get("aenet"), "ae-bundle-name")) is not None:
+                # A port in an aggregate (its aenet unit): its traffic and MAC table entries are the aggregate's.
+                members.append((name, bundle.split(".")[0], text_of(logical, "oper-status")))
+                continue
             bridged = bool({"eth-switch", "ethernet-switching", "bridge"} & set(families))
             addresses = [
                 address
@@ -437,7 +442,7 @@ class JunosPlatform(Platform):
                     oper_state=text_of(logical, "oper-status"),
                 )
             )
-        return found
+        return found + aggregated(self.device.name, found, members)
 
     async def interface_counters(self) -> list[InterfaceCounters]:
         # Every port in one request, so the ports are read together: a poll stamps them all with one moment.
@@ -510,14 +515,16 @@ class JunosPlatform(Platform):
             if self._internal(interface, instance_of.get(interface)):
                 continue
             flags = entry.find("arp-table-entry-flags")
-            permanent = flags is not None and flags.find("permanent") is not None
+            flagged = {flag.tag for flag in flags} if flags is not None else set()
+            # A virtual-gateway-address is the device's own, answered for with the gateway MAC it shares with its peers.
+            origin = "virtual-gateway" if "virtual-gateway-address" in flagged else "static" if "permanent" in flagged else "dynamic"
             found.append(
                 ArpEntry(
                     device=self.device.name,
                     interface=interface,
                     ip_address=text_of(entry, "ip-address") or "",
                     mac=text_of(entry, "mac-address"),
-                    origin="static" if permanent else "dynamic",
+                    origin=origin,
                 )
             )
         return found

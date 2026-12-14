@@ -52,6 +52,25 @@ def lldp_off(device: str, why: str) -> PlatformError:
     )
 
 
+def aggregated(device: str, interfaces: list[Interface], members: list[tuple[str, str, str | None]]) -> list[Interface]:
+    """
+    A record for each port in an aggregate, given its name, its aggregate's, and its
+    state: in no network instance of its own, since what it carries is the
+    aggregate's, and bridged where one of the aggregate's subinterfaces bridges.
+    """
+    bridging = {interface.name.split(".")[0] for interface in interfaces if interface.mode == "bridged"}
+    return [
+        Interface(
+            device=device,
+            name=name,
+            mode="bridged" if aggregate in bridging else "routed",
+            oper_state=state,
+            aggregate=aggregate,
+        )
+        for name, aggregate, state in members
+    ]
+
+
 class Platform(ABC):
     """
     One connection to one device. Use it as an async context manager so the

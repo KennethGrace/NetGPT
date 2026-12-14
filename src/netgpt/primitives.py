@@ -309,7 +309,13 @@ class ArpEntry(BaseModel):
     interface: str
     ip_address: str
     mac: str | None = None
-    origin: str | None = Field(None, description="For example dynamic or static.")
+    origin: str | None = Field(
+        None,
+        description=(
+            "For example dynamic or static. virtual-gateway is the device's own address, a gateway it shares with "
+            "its peers (Junos's virtual-gateway-address)."
+        ),
+    )
 
 
 class NextHop(BaseModel):

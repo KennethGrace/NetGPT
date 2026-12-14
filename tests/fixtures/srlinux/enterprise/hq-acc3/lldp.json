@@ -1,0 +1,221 @@
+{
+ "result": [
+  {
+   "admin-state": "enable",
+   "hello-timer": "30",
+   "hold-multiplier": 4,
+   "system-name": "hq-acc3",
+   "system-description": "SRLinux-v25.10.5-111-g6fbddec84ef hq-acc3 6.8.0-155-generic #155-Ubuntu SMP PREEMPT_DYNAMIC Wed Dec  2 12:32:28 UTC 2026",
+   "chassis-id": "1A:6F:15:FF:00:00",
+   "chassis-id-type": "MAC_ADDRESS",
+   "statistics": {
+    "frame-in": "585",
+    "frame-out": "1180",
+    "frame-error-in": "0",
+    "frame-discard": "0",
+    "tlv-discard": "0",
+    "tlv-unknown": "0",
+    "tlv-accepted": "10530",
+    "entries-aged-out": "0"
+   },
+   "interface": [
+    {
+     "name": "ethernet-1/1",
+     "admin-state": "enable",
+     "oper-state": "up",
+     "statistics": {
+      "frame-in": "0",
+      "frame-out": "294",
+      "frame-error-in": "0",
+      "frame-discard": "0",
+      "tlv-discard": "0",
+      "tlv-unknown": "0",
+      "frame-error-out": "0"
+     }
+    },
+    {
+     "name": "ethernet-1/2",
+     "admin-state": "enable",
+     "oper-state": "down",
+     "statistics": {
+      "frame-in": "0",
+      "frame-out": "0",
+      "frame-error-in": "0",
+      "frame-discard": "0",
+      "tlv-discard": "0",
+      "tlv-unknown": "0",
+      "frame-error-out": "0"
+     }
+    },
+    {
+     "name": "ethernet-1/11",
+     "admin-state": "enable",
+     "oper-state": "up",
+     "statistics": {
+      "frame-in": "0",
+      "frame-out": "294",
+      "frame-error-in": "0",
+      "frame-discard": "0",
+      "tlv-discard": "0",
+      "tlv-unknown": "0",
+      "frame-error-out": "0"
+     }
+    },
+    {
+     "name": "ethernet-1/12",
+     "admin-state": "enable",
+     "oper-state": "down",
+     "statistics": {
+      "frame-in": "0",
+      "frame-out": "0",
+      "frame-error-in": "0",
+      "frame-discard": "0",
+      "tlv-discard": "0",
+      "tlv-unknown": "0",
+      "frame-error-out": "0"
+     }
+    },
+    {
+     "name": "ethernet-1/49",
+     "admin-state": "enable",
+     "oper-state": "up",
+     "statistics": {
+      "frame-in": "295",
+      "frame-out": "295",
+      "frame-error-in": "0",
+      "frame-discard": "0",
+      "tlv-discard": "885",
+      "tlv-unknown": "0",
+      "frame-error-out": "0"
+     },
+     "neighbor": [
+      {
+       "id": "2C:6B:F5:CA:EA:C0",
+       "first-message": "2026-12-14T05:38:41.350Z",
+       "last-update": "2026-12-14T07:53:22.314Z",
+       "system-name": "hq-core1",
+       "system-description": "Juniper Networks, Inc. ex9214 Ethernet Switch, kernel JUNOS 23.2R1.14, Build date: 2023-06-22 13:29:14 UTC Copyright (c) 1996-2023 Juniper Networks, Inc.",
+       "chassis-id": "2C:6B:F5:CA:EA:C0",
+       "chassis-id-type": "MAC_ADDRESS",
+       "port-id": "ge-0/0/9",
+       "port-id-type": "INTERFACE_NAME",
+       "port-description": "to hq-acc3",
+       "management-address": [
+        {
+         "address": "10.0.0.15",
+         "type": "IPv4"
+        },
+        {
+         "address": "2001:db8::2",
+         "type": "IPv6"
+        }
+       ],
+       "custom-tlv": [
+        {
+         "type": 127,
+         "oui": "36969",
+         "oui-subtype": "1",
+         "value": "Vk02QjFGODA1NjlE"
+        },
+        {
+         "type": 127,
+         "oui": "36969",
+         "oui-subtype": "12",
+         "value": "AAAAZQAAAAA="
+        }
+       ],
+       "capability": [
+        {
+         "name": "srl_nokia-lldp-types:MAC_BRIDGE",
+         "enabled": true
+        },
+        {
+         "name": "srl_nokia-lldp-types:ROUTER",
+         "enabled": true
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "ethernet-1/50",
+     "admin-state": "enable",
+     "oper-state": "up",
+     "statistics": {
+      "frame-in": "290",
+      "frame-out": "296",
+      "frame-error-in": "0",
+      "frame-discard": "0",
+      "tlv-discard": "870",
+      "tlv-unknown": "0",
+      "frame-error-out": "0"
+     },
+     "neighbor": [
+      {
+       "id": "2C:6B:F5:A3:66:C0",
+       "first-message": "2026-12-14T06:53:55.716Z",
+       "last-update": "2026-12-14T07:53:24.712Z",
+       "system-name": "hq-core2",
+       "system-description": "Juniper Networks, Inc. ex9214 Ethernet Switch, kernel JUNOS 23.2R1.14, Build date: 2023-06-22 13:29:14 UTC Copyright (c) 1996-2023 Juniper Networks, Inc.",
+       "chassis-id": "2C:6B:F5:A3:66:C0",
+       "chassis-id-type": "MAC_ADDRESS",
+       "port-id": "ge-0/0/9",
+       "port-id-type": "INTERFACE_NAME",
+       "port-description": "to hq-acc3",
+       "management-address": [
+        {
+         "address": "10.0.0.15",
+         "type": "IPv4"
+        },
+        {
+         "address": "2001:db8::2",
+         "type": "IPv6"
+        }
+       ],
+       "custom-tlv": [
+        {
+         "type": 127,
+         "oui": "36969",
+         "oui-subtype": "1",
+         "value": "Vk02QjFGODA2MkRB"
+        },
+        {
+         "type": 127,
+         "oui": "36969",
+         "oui-subtype": "12",
+         "value": "AAAAZQAAAAA="
+        }
+       ],
+       "capability": [
+        {
+         "name": "srl_nokia-lldp-types:MAC_BRIDGE",
+         "enabled": true
+        },
+        {
+         "name": "srl_nokia-lldp-types:ROUTER",
+         "enabled": true
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "mgmt0",
+     "admin-state": "disable",
+     "oper-state": "down",
+     "statistics": {
+      "frame-in": "0",
+      "frame-out": "1",
+      "frame-error-in": "0",
+      "frame-discard": "0",
+      "tlv-discard": "0",
+      "tlv-unknown": "0",
+      "frame-error-out": "0"
+     }
+    }
+   ]
+  }
+ ],
+ "id": 1,
+ "jsonrpc": "2.0"
+}

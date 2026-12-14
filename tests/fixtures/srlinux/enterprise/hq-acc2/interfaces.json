@@ -1,0 +1,220 @@
+{
+ "result": [
+  {
+   "srl_nokia-interfaces:interface": [
+    {
+     "name": "ethernet-1/1",
+     "subinterface": [
+      {
+       "index": 0,
+       "type": "srl_nokia-interfaces:bridged"
+      }
+     ]
+    },
+    {
+     "name": "ethernet-1/2",
+     "subinterface": [
+      {
+       "index": 0,
+       "type": "srl_nokia-interfaces:bridged"
+      }
+     ]
+    },
+    {
+     "name": "ethernet-1/11",
+     "subinterface": [
+      {
+       "index": 0,
+       "type": "srl_nokia-interfaces:bridged"
+      }
+     ]
+    },
+    {
+     "name": "ethernet-1/12",
+     "subinterface": [
+      {
+       "index": 0,
+       "type": "srl_nokia-interfaces:bridged"
+      }
+     ]
+    },
+    {
+     "name": "lag1",
+     "subinterface": [
+      {
+       "index": 110,
+       "type": "srl_nokia-interfaces:bridged"
+      },
+      {
+       "index": 120,
+       "type": "srl_nokia-interfaces:bridged"
+      }
+     ]
+    },
+    {
+     "name": "mgmt0",
+     "subinterface": [
+      {
+       "index": 0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "srl_nokia-interfaces:interface": [
+    {
+     "name": "ethernet-1/1",
+     "subinterface": [
+      {
+       "index": 0,
+       "oper-state": "up"
+      }
+     ]
+    },
+    {
+     "name": "ethernet-1/2",
+     "subinterface": [
+      {
+       "index": 0,
+       "oper-state": "down"
+      }
+     ]
+    },
+    {
+     "name": "ethernet-1/11",
+     "subinterface": [
+      {
+       "index": 0,
+       "oper-state": "down"
+      }
+     ]
+    },
+    {
+     "name": "ethernet-1/12",
+     "subinterface": [
+      {
+       "index": 0,
+       "oper-state": "down"
+      }
+     ]
+    },
+    {
+     "name": "lag1",
+     "subinterface": [
+      {
+       "index": 110,
+       "oper-state": "up"
+      },
+      {
+       "index": 120,
+       "oper-state": "up"
+      }
+     ]
+    },
+    {
+     "name": "mgmt0",
+     "subinterface": [
+      {
+       "index": 0,
+       "oper-state": "up"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "srl_nokia-interfaces:interface": [
+    {
+     "name": "mgmt0",
+     "subinterface": [
+      {
+       "index": 0,
+       "ipv4": {
+        "address": [
+         {
+          "ip-prefix": "172.20.22.14/24"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "srl_nokia-network-instance:network-instance": [
+    {
+     "name": "mgmt",
+     "type": "srl_nokia-network-instance:ip-vrf"
+    },
+    {
+     "name": "vlan110",
+     "type": "srl_nokia-network-instance:mac-vrf"
+    },
+    {
+     "name": "vlan120",
+     "type": "srl_nokia-network-instance:mac-vrf"
+    }
+   ]
+  },
+  {
+   "srl_nokia-network-instance:network-instance": [
+    {
+     "name": "mgmt",
+     "interface": [
+      {
+       "name": "mgmt0.0"
+      }
+     ]
+    },
+    {
+     "name": "vlan110",
+     "interface": [
+      {
+       "name": "ethernet-1/1.0"
+      },
+      {
+       "name": "ethernet-1/2.0"
+      },
+      {
+       "name": "lag1.110"
+      }
+     ]
+    },
+    {
+     "name": "vlan120",
+     "interface": [
+      {
+       "name": "ethernet-1/11.0"
+      },
+      {
+       "name": "ethernet-1/12.0"
+      },
+      {
+       "name": "lag1.120"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "srl_nokia-interfaces:interface": [
+    {
+     "name": "ethernet-1/49",
+     "ethernet": {
+      "aggregate-id": "lag1"
+     }
+    },
+    {
+     "name": "ethernet-1/50",
+     "ethernet": {
+      "aggregate-id": "lag1"
+     }
+    }
+   ]
+  }
+ ],
+ "id": 1,
+ "jsonrpc": "2.0"
+}

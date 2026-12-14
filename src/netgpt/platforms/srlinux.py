@@ -16,7 +16,7 @@ import httpx
 
 from netgpt.guard import NOKIA_SRLINUX
 from netgpt.inventory import Credentials, Device
-from netgpt.platforms.base import Platform, PlatformError
+from netgpt.platforms.base import Platform, PlatformError, aggregated
 from netgpt.primitives import (
     ArpEntry,
     CommandOutput,
@@ -39,13 +39,15 @@ NETWORK_INSTANCE_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 PING_COUNTS = re.compile(r"(\d+) packets transmitted, (\d+) received")
 PING_RTT = re.compile(r"rtt min/avg/max/mdev = [\d.]+/([\d.]+)/")
 
-# Each subinterface's type, state, and addresses, and which network instance (and kind of instance) it is in.
+# Each subinterface's type, state, and addresses, which network instance (and kind of instance) it is in, and the
+# aggregate (LAG) each port is in, which answers {} on a device with none.
 INTERFACE_PATHS = [
     "/interface[name=*]/subinterface[index=*]/type",
     "/interface[name=*]/subinterface[index=*]/oper-state",
     "/interface[name=*]/subinterface[index=*]/ipv4/address[ip-prefix=*]/ip-prefix",
     "/network-instance[name=*]/type",
     "/network-instance[name=*]/interface[name=*]/name",
+    "/interface[name=*]/ethernet/aggregate-id",
 ]
 
 # Each port's state, speed, and counters. Every port is listed, but one with no configuration has no counters.
@@ -315,7 +317,7 @@ class SRLinuxPlatform(Platform):
 
     async def interfaces(self) -> list[Interface]:
         # Narrow paths rather than whole subinterfaces, which carry ARP tables and counters.
-        types, states, addresses, instance_types, members = await self._get_states(INTERFACE_PATHS)
+        types, states, addresses, instance_types, members, lags = await self._get_states(INTERFACE_PATHS)
 
         def by_subinterface(state: dict[str, Any]) -> dict[str, dict[str, Any]]:
             return {
@@ -351,7 +353,13 @@ class SRLinuxPlatform(Platform):
                     oper_state=operational.get(name, {}).get("oper-state"),
                 )
             )
-        return found
+        # A port in an aggregate has no subinterfaces: its traffic and MAC table entries are the aggregate's.
+        in_lags = [
+            (port["name"], aggregate, None)
+            for port in as_list(lags.get("interface"))
+            if (aggregate := port.get("ethernet", {}).get("aggregate-id"))
+        ]
+        return found + aggregated(self.device.name, found, in_lags)
 
     async def interface_counters(self) -> list[InterfaceCounters]:
         return self._ports(*await self._get_states(COUNTER_PATHS))

@@ -37,7 +37,7 @@
             }
           ],
           "default": null,
-          "description": "For example dynamic or static."
+          "description": "For example dynamic or static. virtual-gateway is the device's own address, a gateway it shares with its peers (Junos's virtual-gateway-address)."
         }
       },
       "required": [

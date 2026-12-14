@@ -494,7 +494,8 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
         Return each device's logical interfaces: the network instance (VRF or bridge) each is in,
         whether it routes or bridges, its IPv4 and IPv6 addresses, whether it is up, and the aggregate
         (port-channel) a port is a member of. network_instance is null for a subinterface in no network
-        instance: nothing passes through it, whether it is up or not.
+        instance: nothing passes through it, whether it is up or not. It is null for a port in an aggregate
+        too, which carries what its aggregate does.
         One call covers every device; name devices only to leave the others out.
         """
         with answered():

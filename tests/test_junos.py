@@ -118,6 +118,24 @@ async def test_the_unit_junos_gives_an_unconfigured_port_is_not_an_interface() -
     assert "ge-0/0/2.0" in names
 
 
+async def test_a_port_in_an_aggregate_names_it_and_bridges_as_the_aggregate_does() -> None:
+    platform, _ = junos("hq-core1")
+    interfaces = {interface.name: interface for interface in await platform.interfaces()}
+    member = interfaces["ge-0/0/7.0"]
+    assert (member.aggregate, member.mode, member.network_instance, member.oper_state) == ("ae11", "bridged", None, "up")
+    assert sorted(name for name, interface in interfaces.items() if interface.aggregate) == ["ge-0/0/7.0", "ge-0/0/8.0", "ge-0/0/9.0"]
+    assert (interfaces["ae11.0"].aggregate, interfaces["ae11.0"].network_instance) == (None, "default-switch")
+    assert interfaces["ge-0/0/0.0"].aggregate is None
+
+
+async def test_a_virtual_gateway_address_is_the_device_s_own() -> None:
+    platform, _ = junos("hq-core1")
+    origins = {entry.ip_address: entry.origin for entry in await platform.arp_table()}
+    # Both cores answer for .1 at the gateway MAC they share. A host's entry came from the other core over EVPN.
+    assert (origins["10.10.110.1"], origins["10.10.120.1"]) == ("virtual-gateway", "virtual-gateway")
+    assert origins["10.10.110.11"] == "static"
+
+
 async def test_routes_come_from_an_instance_s_ipv4_and_ipv6_tables() -> None:
     platform, session = junos("south")
     routes = {route.prefix: route for route in await platform.routes("default")}

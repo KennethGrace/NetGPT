@@ -57,6 +57,9 @@ PORT_NAME = re.compile(r"^(?P<word>[A-Za-z][A-Za-z-]*?)(?P<number>\d[\d/.:]*)$")
 OWN_ENTRIES = {"irb-interface", "irb-interface-anycast", "reserved", "gateway"}
 # An entry the switch didn't learn itself (NX-OS's without its * mark): it says nothing about where the MAC is.
 SECONDARY_ENTRIES = {"secondary"}
+# ARP entries for the device's own address: a gateway it shares with its peers (Junos's virtual-gateway-address),
+# which SR Linux lists on the IRB as an anycast address instead.
+OWN_ARP = {"virtual-gateway"}
 
 # How far an address is followed from switch to switch before giving up.
 MAX_SWITCHES = 16
@@ -296,11 +299,15 @@ def _interface_evidence(interfaces: list[Interface]) -> list[str]:
     """What a device's interfaces say about it, in a line or two."""
     routed = [f"{interface.name} {', '.join(interface.addresses)}" for interface in interfaces if interface.addresses]
     bridges: dict[str, list[str]] = defaultdict(list)
+    members: dict[str, list[str]] = defaultdict(list)
     for interface in interfaces:
-        if interface.mode == "bridged":
+        if interface.aggregate:
+            members[interface.aggregate].append(interface.name)
+        elif interface.mode == "bridged":
             bridges[interface.network_instance or "a bridge"].append(interface.name)
     lines = [f"Routed interfaces: {'; '.join(routed)}."] if routed else []
     lines += [f"Bridged in {bridge}: {', '.join(names)}." for bridge, names in sorted(bridges.items())]
+    lines += [f"{aggregate} aggregates {', '.join(names)}." for aggregate, names in sorted(members.items())]
     return lines
 
 
@@ -327,16 +334,26 @@ def build_topology(
     interfaces_of: dict[str, list[Interface]] = defaultdict(list)
     for interface in interfaces:
         interfaces_of[interface.device].append(interface)
+    arp = list(arp)
+    gateways: dict[str, list[str]] = defaultdict(list)
+    for entry in arp:
+        if (entry.origin or "").lower() in OWN_ARP and entry.ip_address not in gateways[entry.device]:
+            gateways[entry.device].append(entry.ip_address)
     for device in devices:
         own = [address.split("/")[0] for interface in interfaces_of[device.name] for address in interface.addresses]
+        shared = gateways[device.name]
         graph.node(
             device.name,
             kind="device",
             role=device.role,
             platform=device.platform,
-            addresses=list(dict.fromkeys([device.host, *own])),
+            addresses=list(dict.fromkeys([device.host, *own, *shared])),
             error="; ".join(dict.fromkeys(failed[device.name])) or None,
-            evidence=[f"In the inventory, managed at {device.host}.", *_interface_evidence(interfaces_of[device.name])],
+            evidence=[
+                f"In the inventory, managed at {device.host}.",
+                *_interface_evidence(interfaces_of[device.name]),
+                *([f"ARP: it answers for {', '.join(shared)} as a gateway it shares with its peers."] if shared else []),
+            ],
         )
 
     # The bridges each port switches in, the addresses each device owns, and where switches have seen each MAC.
@@ -353,6 +370,9 @@ def build_topology(
         if interface.aggregate:
             aggregate_of[(interface.device, port_of(interface.name))] = interface.aggregate
             members_of[(interface.device, interface.aggregate)].append(port_of(interface.name))
+    for device, addresses in gateways.items():
+        for address in addresses:
+            owned.setdefault(address, device)
     learned: dict[tuple[str, str], list[MacEntry]] = defaultdict(list)
     for entry in macs:
         learned[(entry.device, mac_key(entry.mac))].append(entry)
@@ -410,6 +430,10 @@ def build_topology(
                     evidence,
                     device,
                 )
+
+    def bridges_on(device: str, port: str) -> set[str]:
+        """The bridges a port switches in: its aggregate's, for a port in one, which has none of its own."""
+        return bridges_at.get((device, port)) or bridges_at.get((device, aggregate_of.get((device, port), "")), set())
 
     def heard_on(device: str, port: str) -> list[LldpNeighbor]:
         """What LLDP hears on a port, or on an aggregate's members, which go where the aggregate goes."""
@@ -469,9 +493,9 @@ def build_topology(
                 return None, LinkEnd(node=segment), trail
             heard = heard_on(node, port)
             if not heard:
-                return None, LinkEnd(node=node, interface=port, bridges=sorted(bridges_at.get((node, port), ()))), trail
+                return None, LinkEnd(node=node, interface=port, bridges=sorted(bridges_on(node, port))), trail
             far, far_port = _neighbor_id(heard[0]), heard[0].neighbor_interface
-            bridges = bridges_at.get((far, port_of(far_port))) if far_port else None
+            bridges = bridges_on(far, port_of(far_port)) if far_port else None
             if far not in inventory or not bridges:
                 # A routed port, or a neighbor that can't be asked: the address is the neighbor's.
                 return far, None, trail
@@ -535,7 +559,7 @@ def build_topology(
     for link in graph.links.values():
         for end in (link.a, link.b):
             if end.interface is not None and not end.bridges:
-                end.bridges = sorted(bridges_at.get((end.node, port_of(end.interface)), ()))
+                end.bridges = sorted(bridges_on(end.node, port_of(end.interface)))
 
     # Both ends of a cable between two answering devices should report it.
     answered = {device for device in inventory if not failed[device]}

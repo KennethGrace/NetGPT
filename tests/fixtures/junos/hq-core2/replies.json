@@ -1,0 +1,17 @@
+{
+ "<get-lldp-neighbors-information/>": "04-get-lldp-neighbors-information.xml",
+ "<get-lldp-interface-neighbors><interface-device>ge-0/0/2</interface-device></get-lldp-interface-neighbors>": "05-get-lldp-interface-neighbors-interface-device-ge-0-0-2.xml",
+ "<get-lldp-interface-neighbors><interface-device>ge-0/0/1</interface-device></get-lldp-interface-neighbors>": "06-get-lldp-interface-neighbors-interface-device-ge-0-0-1.xml",
+ "<get-lldp-interface-neighbors><interface-device>ge-0/0/8</interface-device></get-lldp-interface-neighbors>": "07-get-lldp-interface-neighbors-interface-device-ge-0-0-8.xml",
+ "<get-lldp-interface-neighbors><interface-device>ge-0/0/6</interface-device></get-lldp-interface-neighbors>": "08-get-lldp-interface-neighbors-interface-device-ge-0-0-6.xml",
+ "<get-lldp-interface-neighbors><interface-device>ge-0/0/9</interface-device></get-lldp-interface-neighbors>": "09-get-lldp-interface-neighbors-interface-device-ge-0-0-9.xml",
+ "<get-lldp-interface-neighbors><interface-device>ge-0/0/7</interface-device></get-lldp-interface-neighbors>": "10-get-lldp-interface-neighbors-interface-device-ge-0-0-7.xml",
+ "<get-lldp-interface-neighbors><interface-device>ge-0/0/5</interface-device></get-lldp-interface-neighbors>": "11-get-lldp-interface-neighbors-interface-device-ge-0-0-5.xml",
+ "<get-lldp-interface-neighbors><interface-device>ge-0/0/0</interface-device></get-lldp-interface-neighbors>": "12-get-lldp-interface-neighbors-interface-device-ge-0-0-0.xml",
+ "<get-lldp-interface-neighbors><interface-device>ge-0/0/4</interface-device></get-lldp-interface-neighbors>": "13-get-lldp-interface-neighbors-interface-device-ge-0-0-4.xml",
+ "<get-lldp-interface-neighbors><interface-device>ge-0/0/3</interface-device></get-lldp-interface-neighbors>": "14-get-lldp-interface-neighbors-interface-device-ge-0-0-3.xml",
+ "<get-ethernet-switching-table-information/>": "16-get-ethernet-switching-table-information.xml",
+ "<get-arp-table-information><no-resolve/></get-arp-table-information>": "17-get-arp-table-information-no-resolve.xml",
+ "<get-instance-information><detail/></get-instance-information>": "18-get-instance-information-detail.xml",
+ "<get-interface-information><terse/></get-interface-information>": "20-get-interface-information-terse.xml"
+}

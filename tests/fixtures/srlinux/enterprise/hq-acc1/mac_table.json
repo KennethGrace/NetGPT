@@ -1,0 +1,109 @@
+{
+ "result": [
+  {
+   "srl_nokia-network-instance:network-instance": [
+    {
+     "name": "vlan110",
+     "bridge-table": {
+      "srl_nokia-bridge-table-mac-table:mac-table": {
+       "mac": [
+        {
+         "address": "2C:6B:F5:A3:66:F0",
+         "destination-type": "sub-interface",
+         "destination-index": "6",
+         "type": "learnt",
+         "last-update": "2026-12-14T05:39:28.000Z",
+         "destination": "lag1.110",
+         "is-protected": false
+        },
+        {
+         "address": "2C:6B:F5:CA:EA:F0",
+         "destination-type": "sub-interface",
+         "destination-index": "6",
+         "type": "learnt",
+         "last-update": "2026-12-14T05:39:28.000Z",
+         "destination": "lag1.110",
+         "is-protected": false
+        },
+        {
+         "address": "AA:C1:AB:2B:D6:30",
+         "destination-type": "sub-interface",
+         "destination-index": "6",
+         "type": "learnt",
+         "last-update": "2026-12-14T05:41:40.000Z",
+         "destination": "lag1.110",
+         "is-protected": false
+        },
+        {
+         "address": "AA:C1:AB:D8:67:04",
+         "destination-type": "sub-interface",
+         "destination-index": "2",
+         "type": "learnt",
+         "last-update": "2026-12-14T05:26:52.000Z",
+         "destination": "ethernet-1/1.0",
+         "is-protected": false
+        },
+        {
+         "address": "AA:C1:AB:E4:75:4D",
+         "destination-type": "sub-interface",
+         "destination-index": "6",
+         "type": "learnt",
+         "last-update": "2026-12-14T05:40:53.000Z",
+         "destination": "lag1.110",
+         "is-protected": false
+        }
+       ]
+      }
+     }
+    },
+    {
+     "name": "vlan120",
+     "bridge-table": {
+      "srl_nokia-bridge-table-mac-table:mac-table": {
+       "mac": [
+        {
+         "address": "2C:6B:F5:A3:66:F0",
+         "destination-type": "sub-interface",
+         "destination-index": "7",
+         "type": "learnt",
+         "last-update": "2026-12-14T05:39:44.000Z",
+         "destination": "lag1.120",
+         "is-protected": false
+        },
+        {
+         "address": "2C:6B:F5:CA:EA:F0",
+         "destination-type": "sub-interface",
+         "destination-index": "7",
+         "type": "learnt",
+         "last-update": "2026-12-14T05:39:44.000Z",
+         "destination": "lag1.120",
+         "is-protected": false
+        },
+        {
+         "address": "AA:C1:AB:79:91:C9",
+         "destination-type": "sub-interface",
+         "destination-index": "4",
+         "type": "learnt",
+         "last-update": "2026-12-14T05:26:55.000Z",
+         "destination": "ethernet-1/11.0",
+         "is-protected": false
+        },
+        {
+         "address": "AA:C1:AB:DF:D3:AF",
+         "destination-type": "sub-interface",
+         "destination-index": "7",
+         "type": "learnt",
+         "last-update": "2026-12-14T05:42:45.000Z",
+         "destination": "lag1.120",
+         "is-protected": false
+        }
+       ]
+      }
+     }
+    }
+   ]
+  }
+ ],
+ "id": 1,
+ "jsonrpc": "2.0"
+}

@@ -27,6 +27,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from netgpt.guard import NOKIA_SRLINUX
 from netgpt.platforms import Platform, PlatformError
 from netgpt.inventory import Credentials, Device
+from netgpt.platforms.junos import JunosPlatform
 from netgpt.platforms.nxos import NxosPlatform, Reply
 from netgpt.platforms.srlinux import SRLinuxPlatform
 from netgpt.roles import OPERATOR
@@ -167,6 +168,41 @@ async def recorded_lab() -> RecordedLab:
             lab.interfaces.extend(await platform.interfaces())
             lab.routes[info.name] = await platform.routes("default")
     return lab
+
+
+# The enterprise lab's HQ campus (lab/enterprise/): two Junos cores (vJunos-switch) as an EVPN multihoming pair, and
+# three SR Linux access switches, each on an ESI-LAG to both cores. The cores' replies are in fixtures/junos.
+HQ = [
+    DeviceInfo(name="hq-core1", platform="juniper_junos", host="172.20.22.11", role="core"),
+    DeviceInfo(name="hq-core2", platform="juniper_junos", host="172.20.22.12", role="core"),
+    DeviceInfo(name="hq-acc1", platform="nokia_srlinux", host="172.20.22.13", role="access"),
+    DeviceInfo(name="hq-acc2", platform="nokia_srlinux", host="172.20.22.14", role="access"),
+    DeviceInfo(name="hq-acc3", platform="nokia_srlinux", host="172.20.22.15", role="access"),
+]
+HQ_TABLES = {path: name for path, name in TABLES.items() if "route-table" not in path}
+
+
+async def recorded_hq() -> RecordedLab:
+    """
+    HQ's LLDP, ARP, and MAC tables and interfaces, parsed by the real Junos and SR
+    Linux drivers from recorded replies. Needs NETGPT_TEST_PASSWORD set to anything.
+    """
+    credentials = Credentials(username="admin", password_env="NETGPT_TEST_PASSWORD")
+    hq = RecordedLab([], [], [], [], {})
+    for info in HQ:
+        device = Device(name=info.name, host=info.host, platform=info.platform, credentials="lab")
+        platform: Platform
+        if info.platform == "juniper_junos":
+            platform = JunosPlatform(device, credentials, session=NetconfReplay(info.name))
+        else:
+            transport, _ = replay({path: f"enterprise/{info.name}/{name}" for path, name in HQ_TABLES.items()})
+            platform = SRLinuxPlatform(device, credentials, transport=transport)
+        async with platform:
+            hq.neighbors.extend(await platform.lldp_neighbors())
+            hq.arp.extend(await platform.arp_table())
+            hq.macs.extend(await platform.mac_table())
+            hq.interfaces.extend(await platform.interfaces())
+    return hq
 
 
 # The WAN lab (lab/wan/): three sites joined by OSPF, and the responses recorded from each of its devices.

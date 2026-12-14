@@ -15,7 +15,7 @@ from netgpt.primitives import ArpEntry, DeviceError, DeviceInfo, Interface, Lldp
 from netgpt.topology import Topology, TopologyNode, build_l3, build_topology, cables
 from netgpt.views import ViewError, describe, focused, make_view, named
 
-from fakes import LAB, RecordedLab, SwitchedNetwork, recorded_lab, recorded_wan
+from fakes import HQ, LAB, RecordedLab, SwitchedNetwork, recorded_hq, recorded_lab, recorded_wan
 
 HOST1, HOST2, HOST3 = "192.168.11.2", "192.168.12.2", "192.168.12.3"
 LEAF1_UPLINK = "leaf1:ethernet-1/49--spine1:ethernet-1/1"
@@ -242,6 +242,40 @@ def test_an_address_on_the_switchs_own_mac_is_the_switchs() -> None:
     topology = network.topology(is_management)
     assert "10.1.0.254" in node(topology, "sw1").addresses
     assert "10.1.0.254" not in {n.id for n in topology.nodes}
+
+
+@pytest.mark.anyio
+async def test_hosts_behind_a_pair_of_cores_are_followed_through_the_aggregates_to_their_ports(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The cores ARP for each host on an IRB and find its MAC on an aggregate (ae11 to ae13), whose members' LLDP
+    # names an access switch's port in a LAG, whose own aggregate bridges: its MAC table names the host's port.
+    monkeypatch.setenv("NETGPT_TEST_PASSWORD", "not-used-by-the-mock")
+    hq = (await recorded_hq()).topology(is_management, HQ)
+    placed = {
+        host.node: f"{switch.node}:{switch.interface}"
+        for link in hq.links
+        for host, switch in ((link.a, link.b), (link.b, link.a))
+        if host.node.startswith("10.10.")
+    }
+    assert placed == {
+        "10.10.110.11": "hq-acc1:ethernet-1/1",
+        "10.10.110.12": "hq-acc2:ethernet-1/1",
+        "10.10.110.13": "hq-acc3:ethernet-1/1",
+        "10.10.120.11": "hq-acc1:ethernet-1/11",
+        "10.10.120.12": "hq-acc3:ethernet-1/11",
+    }
+    assert "lag1 aggregates ethernet-1/49, ethernet-1/50." in node(hq, "hq-acc1").evidence
+
+
+@pytest.mark.anyio
+async def test_a_gateway_address_the_cores_share_is_each_core_s_own_and_no_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("NETGPT_TEST_PASSWORD", "not-used-by-the-mock")
+    hq = (await recorded_hq()).topology(is_management, HQ)
+    for core in ("hq-core1", "hq-core2"):
+        assert {"10.10.110.1", "10.10.120.1"} <= set(node(hq, core).addresses)
+        assert "ARP: it answers for 10.10.110.1, 10.10.120.1 as a gateway it shares with its peers." in node(hq, core).evidence
+    assert not [candidate.id for candidate in hq.nodes if candidate.id in ("10.10.110.1", "10.10.120.1")]
 
 
 def port_channel_network() -> tuple[list[DeviceInfo], list[LldpNeighbor], list[Interface]]:

@@ -50,6 +50,19 @@ async def test_arp_table_shows_fabric_and_attached_host() -> None:
 
 
 @pytest.mark.anyio
+async def test_a_port_in_a_lag_names_it_and_a_device_without_lags_has_none() -> None:
+    platform, _ = leaf1({"/interface[name=*]/subinterface": "enterprise/hq-acc1/interfaces.json"}, "hq-acc1")
+    async with platform:
+        interfaces = {interface.name: interface for interface in await platform.interfaces()}
+    members = {name: (item.aggregate, item.mode, item.network_instance) for name, item in interfaces.items() if item.aggregate}
+    assert members == {"ethernet-1/49": ("lag1", "bridged", None), "ethernet-1/50": ("lag1", "bridged", None)}
+    assert (interfaces["lag1.110"].network_instance, interfaces["lag1.120"].network_instance) == ("vlan110", "vlan120")
+    platform, _ = leaf1({"/interface[name=*]/subinterface": "lab/leaf1/interfaces.json"})
+    async with platform:
+        assert not [item for item in await platform.interfaces() if item.aggregate]
+
+
+@pytest.mark.anyio
 async def test_mac_table_without_bridging_is_empty() -> None:
     platform, _ = leaf1({"/network-instance": "mac_table_empty.json"})
     async with platform:
