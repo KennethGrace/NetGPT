@@ -1,0 +1,35 @@
+<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" xmlns:junos="http://xml.juniper.net/junos/26.2R1.7-EVOI20260619095247-evo-builder-1/junos" message-id="9">
+<arp-table-information junos:style="no-resolve">
+    <arp-table-entry>
+        <mac-address>aa:c1:ab:c5:dc:35</mac-address>
+        <ip-address>10.254.0.10</ip-address>
+        <interface-name>et-0/0/0.0</interface-name>
+        <arp-table-entry-flags>
+            <none/>
+        </arp-table-entry-flags>
+        <state>reachable</state>
+        <reference-count>2</reference-count>
+    </arp-table-entry>
+    <arp-table-entry>
+        <mac-address>aa:c1:ab:ff:00:0c</mac-address>
+        <ip-address>10.254.0.14</ip-address>
+        <interface-name>et-0/0/1.0</interface-name>
+        <arp-table-entry-flags>
+            <none/>
+        </arp-table-entry-flags>
+        <state>reachable</state>
+        <reference-count>2</reference-count>
+    </arp-table-entry>
+    <arp-table-entry>
+        <mac-address>aa:c1:ab:9e:50:b1</mac-address>
+        <ip-address>100.64.1.0</ip-address>
+        <interface-name>et-0/0/2.0</interface-name>
+        <arp-table-entry-flags>
+            <none/>
+        </arp-table-entry-flags>
+        <state>reachable</state>
+        <reference-count>2</reference-count>
+    </arp-table-entry>
+    <arp-entry-count>3</arp-entry-count>
+</arp-table-information>
+</rpc-reply>

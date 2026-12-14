@@ -1,0 +1,25 @@
+<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" xmlns:junos="http://xml.juniper.net/junos/23.2R1.14/junos" message-id="10">
+<lldp-neighbors-information junos:style="detail">
+<lldp-neighbor-information>
+<lldp-index>4</lldp-index>
+<lldp-ttl>120</lldp-ttl>
+<lldp-timemark>Mon Dec 14 06:16:50 2026</lldp-timemark>
+<lldp-age>27</lldp-age>
+<lldp-local-interface>ge-0/0/7</lldp-local-interface>
+<lldp-local-parent-interface-name>ae11</lldp-local-parent-interface-name>
+<lldp-local-port-id>538</lldp-local-port-id>
+<lldp-local-port-ageout-count>0</lldp-local-port-ageout-count>
+<lldp-remote-chassis-id-subtype>Mac address</lldp-remote-chassis-id-subtype>
+<lldp-remote-chassis-id>1a:89:13:ff:00:00</lldp-remote-chassis-id>
+<lldp-remote-port-id-subtype>Interface name</lldp-remote-port-id-subtype>
+<lldp-remote-port-id>ethernet-1/49</lldp-remote-port-id>
+<lldp-remote-port-description>to hq-core1</lldp-remote-port-description>
+<lldp-remote-system-name>hq-acc1</lldp-remote-system-name>
+<lldp-system-description>
+<lldp-remote-system-description>SRLinux-v25.10.5-111-g6fbddec84ef hq-acc1 6.8.0-155-generic #155-Ubuntu SMP PREEMPT_DYNAMIC Wed Dec  2 12:32:28 UTC 2026</lldp-remote-system-description>
+</lldp-system-description>
+<lldp-remote-system-capabilities-supported>Router </lldp-remote-system-capabilities-supported>
+<lldp-remote-system-capabilities-enabled>Router </lldp-remote-system-capabilities-enabled>
+</lldp-neighbor-information>
+</lldp-neighbors-information>
+</rpc-reply>

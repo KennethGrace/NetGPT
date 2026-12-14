@@ -1,0 +1,28 @@
+<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" xmlns:junos="http://xml.juniper.net/junos/23.2R1.14/junos" message-id="23">
+<route-information xmlns="http://xml.juniper.net/junos/23.2R0/junos-routing">
+<!-- keepalive -->
+<route-table>
+<table-name>inet6.0</table-name>
+<destination-count>1</destination-count>
+<total-route-count>1</total-route-count>
+<active-route-count>1</active-route-count>
+<holddown-route-count>0</holddown-route-count>
+<hidden-route-count>0</hidden-route-count>
+<prefix-max>1048576</prefix-max>
+<prefix-threshold>1048576</prefix-threshold>
+<prefix-label>destinations</prefix-label>
+<rt junos:style="brief">
+<rt-destination>ff02::2/128</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>INET6</protocol-name>
+<preference>0</preference>
+<age junos:seconds="2423">00:40:23</age>
+<nh-type>MultiRecv</nh-type>
+</rt-entry>
+</rt>
+</route-table>
+</route-information>
+</rpc-reply>

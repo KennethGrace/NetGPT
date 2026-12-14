@@ -1,0 +1,33 @@
+<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" xmlns:junos="http://xml.juniper.net/junos/23.2R1.14/junos" message-id="5">
+<lldp-neighbors-information junos:style="detail">
+<lldp-neighbor-information>
+<lldp-index>9</lldp-index>
+<lldp-ttl>120</lldp-ttl>
+<lldp-timemark>Mon Dec 14 06:17:14 2026</lldp-timemark>
+<lldp-age>3</lldp-age>
+<lldp-local-interface>ge-0/0/2</lldp-local-interface>
+<lldp-local-parent-interface-name>-</lldp-local-parent-interface-name>
+<lldp-local-port-id>531</lldp-local-port-id>
+<lldp-local-port-ageout-count>0</lldp-local-port-ageout-count>
+<lldp-remote-chassis-id-subtype>Mac address</lldp-remote-chassis-id-subtype>
+<lldp-remote-chassis-id>00:1e:bd:3f:e0:00</lldp-remote-chassis-id>
+<lldp-remote-port-id-subtype>Interface name</lldp-remote-port-id-subtype>
+<lldp-remote-port-id>Gi2</lldp-remote-port-id>
+<lldp-remote-port-description>to hq-core1</lldp-remote-port-description>
+<lldp-remote-system-name>edge2.example.com</lldp-remote-system-name>
+<lldp-system-description>
+<lldp-remote-system-description>Cisco IOS Software [Cupertino], Virtual XE Software (X86_64_LINUX_IOSD-UNIVERSALK9-M), Version 17.7.1a, RELEASE SOFTWARE (fc1)
+Technical Support: http://www.cisco.com/techsupport
+Copyright (c) 1986-2021 by Cisco Systems, Inc.
+Compiled Mon 13-Dec-21 19:16 </lldp-remote-system-description>
+</lldp-system-description>
+<lldp-remote-system-capabilities-supported>Bridge Router </lldp-remote-system-capabilities-supported>
+<lldp-remote-system-capabilities-enabled>Router </lldp-remote-system-capabilities-enabled>
+<lldp-remote-management-address-type>IPv4(1)</lldp-remote-management-address-type>
+<lldp-remote-management-address>10.254.0.5</lldp-remote-management-address>
+<lldp-remote-management-address-port-id>2</lldp-remote-management-address-port-id>
+<lldp-remote-management-address-interface-subtype>ifIndex(2)</lldp-remote-management-address-interface-subtype>
+<lldp-remote-management-addr-oid></lldp-remote-management-addr-oid>
+</lldp-neighbor-information>
+</lldp-neighbors-information>
+</rpc-reply>

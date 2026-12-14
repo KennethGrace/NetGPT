@@ -1,0 +1,1009 @@
+<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" xmlns:junos="http://xml.juniper.net/junos/26.2R1.7-EVOI20260619095247-evo-builder-1/junos" message-id="14">
+<route-information xmlns="http://xml.juniper.net/junos/26.2R0/junos-routing">
+<!-- keepalive -->
+<route-table>
+<table-name>inet.0</table-name>
+<destination-count>38</destination-count>
+<total-route-count>51</total-route-count>
+<active-route-count>38</active-route-count>
+<holddown-route-count>0</holddown-route-count>
+<hidden-route-count>0</hidden-route-count>
+<rt junos:style="brief">
+<rt-destination>0.0.0.0/0</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2313">00:38:33</age>
+<med>0</med>
+<local-preference>200</local-preference>
+<learned-from>10.255.0.1</learned-from>
+<as-path>64496 I
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.10</to>
+<via>et-0/0/0.0</via>
+</nh>
+<nh>
+<to>10.254.0.14</to>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+<rt-entry>
+<active-tag> </active-tag>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2282">00:38:02</age>
+<med>0</med>
+<local-preference>200</local-preference>
+<learned-from>10.255.0.2</learned-from>
+<as-path>64496 I
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.10</to>
+<via>et-0/0/0.0</via>
+</nh>
+<nh>
+<to>10.254.0.14</to>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>10.10.110.0/24</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2292">00:38:12</age>
+<local-preference>100</local-preference>
+<learned-from>10.255.0.1</learned-from>
+<as-path>I
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.10</to>
+<via>et-0/0/0.0</via>
+</nh>
+</rt-entry>
+<rt-entry>
+<active-tag> </active-tag>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2282">00:38:02</age>
+<local-preference>100</local-preference>
+<learned-from>10.255.0.2</learned-from>
+<as-path>I
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.14</to>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>10.10.120.0/24</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2292">00:38:12</age>
+<local-preference>100</local-preference>
+<learned-from>10.255.0.1</learned-from>
+<as-path>I
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.10</to>
+<via>et-0/0/0.0</via>
+</nh>
+</rt-entry>
+<rt-entry>
+<active-tag> </active-tag>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2282">00:38:02</age>
+<local-preference>100</local-preference>
+<learned-from>10.255.0.2</learned-from>
+<as-path>I
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.14</to>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>10.21.10.0/24</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2797">00:46:37</age>
+<local-preference>200</local-preference>
+<as-path>64500 65201 I
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>100.64.1.0</to>
+<via>et-0/0/2.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>10.22.10.0/24</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2797">00:46:37</age>
+<local-preference>200</local-preference>
+<as-path>64500 65202 I
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>100.64.1.0</to>
+<via>et-0/0/2.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>10.23.10.0/24</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2305">00:38:25</age>
+<local-preference>100</local-preference>
+<learned-from>10.255.0.1</learned-from>
+<as-path>64501 65203 I
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.10</to>
+<via>et-0/0/0.0</via>
+</nh>
+<nh>
+<to>10.254.0.14</to>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+<rt-entry>
+<active-tag> </active-tag>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2282">00:38:02</age>
+<local-preference>100</local-preference>
+<learned-from>10.255.0.2</learned-from>
+<as-path>64501 65203 I
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.10</to>
+<via>et-0/0/0.0</via>
+</nh>
+<nh>
+<to>10.254.0.14</to>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>10.50.10.0/24</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2314">00:38:34</age>
+<local-preference>100</local-preference>
+<learned-from>10.255.0.1</learned-from>
+<as-path>65104 65100 I
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.10</to>
+<via>et-0/0/0.0</via>
+</nh>
+</rt-entry>
+<rt-entry>
+<active-tag> </active-tag>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2282">00:38:02</age>
+<local-preference>100</local-preference>
+<learned-from>10.255.0.2</learned-from>
+<as-path>65103 65100 I
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.14</to>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>10.50.20.0/24</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2314">00:38:34</age>
+<local-preference>100</local-preference>
+<learned-from>10.255.0.1</learned-from>
+<as-path>65104 65100 I
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.10</to>
+<via>et-0/0/0.0</via>
+</nh>
+</rt-entry>
+<rt-entry>
+<active-tag> </active-tag>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2282">00:38:02</age>
+<local-preference>100</local-preference>
+<learned-from>10.255.0.2</learned-from>
+<as-path>65103 65100 I
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.14</to>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>10.254.0.0/31</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>OSPF</protocol-name>
+<preference>10</preference>
+<age junos:seconds="2298">00:38:18</age>
+<metric>101</metric>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.10</to>
+<via>et-0/0/0.0</via>
+</nh>
+<nh>
+<to>10.254.0.14</to>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>10.254.0.2/31</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>OSPF</protocol-name>
+<preference>10</preference>
+<age junos:seconds="2323">00:38:43</age>
+<metric>101</metric>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.10</to>
+<via>et-0/0/0.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>10.254.0.4/31</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>OSPF</protocol-name>
+<preference>10</preference>
+<age junos:seconds="2323">00:38:43</age>
+<metric>101</metric>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.10</to>
+<via>et-0/0/0.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>10.254.0.6/31</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>OSPF</protocol-name>
+<preference>10</preference>
+<age junos:seconds="2298">00:38:18</age>
+<metric>101</metric>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.14</to>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>10.254.0.8/31</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>OSPF</protocol-name>
+<preference>10</preference>
+<age junos:seconds="2298">00:38:18</age>
+<metric>101</metric>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.14</to>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>10.254.0.10/31</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>Direct</protocol-name>
+<preference>0</preference>
+<age junos:seconds="2808">00:46:48</age>
+<nh>
+<selected-next-hop/>
+<via>et-0/0/0.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>10.254.0.11/32</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>Local</protocol-name>
+<preference>0</preference>
+<age junos:seconds="2808">00:46:48</age>
+<nh-type>Local</nh-type>
+<nh>
+<nh-local-interface>et-0/0/0.0</nh-local-interface>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>10.254.0.12/31</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>OSPF</protocol-name>
+<preference>10</preference>
+<age junos:seconds="2323">00:38:43</age>
+<metric>101</metric>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.10</to>
+<via>et-0/0/0.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>10.254.0.14/31</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>Direct</protocol-name>
+<preference>0</preference>
+<age junos:seconds="2808">00:46:48</age>
+<nh>
+<selected-next-hop/>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>10.254.0.15/32</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>Local</protocol-name>
+<preference>0</preference>
+<age junos:seconds="2808">00:46:48</age>
+<nh-type>Local</nh-type>
+<nh>
+<nh-local-interface>et-0/0/1.0</nh-local-interface>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>10.254.0.16/31</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>OSPF</protocol-name>
+<preference>10</preference>
+<age junos:seconds="2298">00:38:18</age>
+<metric>101</metric>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.14</to>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>10.255.0.1/32</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>OSPF</protocol-name>
+<preference>10</preference>
+<age junos:seconds="2323">00:38:43</age>
+<metric>1</metric>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.10</to>
+<via>et-0/0/0.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>10.255.0.2/32</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>OSPF</protocol-name>
+<preference>10</preference>
+<age junos:seconds="2298">00:38:18</age>
+<metric>1</metric>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.14</to>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>10.255.0.11/32</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>OSPF</protocol-name>
+<preference>10</preference>
+<age junos:seconds="2288">00:38:08</age>
+<metric>102</metric>
+<nh>
+<to>10.254.0.10</to>
+<via>et-0/0/0.0</via>
+</nh>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.14</to>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>10.255.0.12/32</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>OSPF</protocol-name>
+<preference>10</preference>
+<age junos:seconds="2298">00:38:18</age>
+<metric>102</metric>
+<nh>
+<to>10.254.0.10</to>
+<via>et-0/0/0.0</via>
+</nh>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.14</to>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>10.255.0.21/32</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>Direct</protocol-name>
+<preference>0</preference>
+<age junos:seconds="2875">00:47:55</age>
+<nh>
+<selected-next-hop/>
+<via>lo0.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>10.255.0.22/32</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>OSPF</protocol-name>
+<preference>10</preference>
+<age junos:seconds="2298">00:38:18</age>
+<metric>101</metric>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.10</to>
+<via>et-0/0/0.0</via>
+</nh>
+<nh>
+<to>10.254.0.14</to>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>10.255.2.1/32</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2797">00:46:37</age>
+<local-preference>200</local-preference>
+<as-path>64500 65201 I
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>100.64.1.0</to>
+<via>et-0/0/2.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>10.255.2.2/32</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2797">00:46:37</age>
+<local-preference>200</local-preference>
+<as-path>64500 65202 I
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>100.64.1.0</to>
+<via>et-0/0/2.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>10.255.2.3/32</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2305">00:38:25</age>
+<local-preference>100</local-preference>
+<learned-from>10.255.0.1</learned-from>
+<as-path>64501 65203 I
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.10</to>
+<via>et-0/0/0.0</via>
+</nh>
+<nh>
+<to>10.254.0.14</to>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+<rt-entry>
+<active-tag> </active-tag>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2282">00:38:02</age>
+<local-preference>100</local-preference>
+<learned-from>10.255.0.2</learned-from>
+<as-path>64501 65203 I
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.10</to>
+<via>et-0/0/0.0</via>
+</nh>
+<nh>
+<to>10.254.0.14</to>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>100.64.1.0/31</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>Direct</protocol-name>
+<preference>0</preference>
+<age junos:seconds="2808">00:46:48</age>
+<nh>
+<selected-next-hop/>
+<via>et-0/0/2.0</via>
+</nh>
+</rt-entry>
+<rt-entry>
+<active-tag> </active-tag>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2797">00:46:37</age>
+<med>0</med>
+<local-preference>200</local-preference>
+<as-path>64500 ?
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>100.64.1.0</to>
+<via>et-0/0/2.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>100.64.1.1/32</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>Local</protocol-name>
+<preference>0</preference>
+<age junos:seconds="2808">00:46:48</age>
+<nh-type>Local</nh-type>
+<nh>
+<nh-local-interface>et-0/0/2.0</nh-local-interface>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>100.64.1.2/31</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2797">00:46:37</age>
+<med>0</med>
+<local-preference>200</local-preference>
+<as-path>64500 ?
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>100.64.1.0</to>
+<via>et-0/0/2.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>100.64.1.4/31</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2797">00:46:37</age>
+<med>0</med>
+<local-preference>200</local-preference>
+<as-path>64500 ?
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>100.64.1.0</to>
+<via>et-0/0/2.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>100.64.2.2/31</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2305">00:38:25</age>
+<med>0</med>
+<local-preference>100</local-preference>
+<learned-from>10.255.0.1</learned-from>
+<as-path>64501 ?
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.10</to>
+<via>et-0/0/0.0</via>
+</nh>
+<nh>
+<to>10.254.0.14</to>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+<rt-entry>
+<active-tag> </active-tag>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2282">00:38:02</age>
+<med>0</med>
+<local-preference>100</local-preference>
+<learned-from>10.255.0.2</learned-from>
+<as-path>64501 ?
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.10</to>
+<via>et-0/0/0.0</via>
+</nh>
+<nh>
+<to>10.254.0.14</to>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>100.64.2.4/31</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2305">00:38:25</age>
+<med>0</med>
+<local-preference>100</local-preference>
+<learned-from>10.255.0.1</learned-from>
+<as-path>64501 ?
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.10</to>
+<via>et-0/0/0.0</via>
+</nh>
+<nh>
+<to>10.254.0.14</to>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+<rt-entry>
+<active-tag> </active-tag>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2282">00:38:02</age>
+<med>0</med>
+<local-preference>100</local-preference>
+<learned-from>10.255.0.2</learned-from>
+<as-path>64501 ?
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.10</to>
+<via>et-0/0/0.0</via>
+</nh>
+<nh>
+<to>10.254.0.14</to>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>192.0.2.0/24</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2313">00:38:33</age>
+<med>0</med>
+<local-preference>100</local-preference>
+<learned-from>10.255.0.1</learned-from>
+<as-path>I
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.10</to>
+<via>et-0/0/0.0</via>
+</nh>
+<nh>
+<to>10.254.0.14</to>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+<rt-entry>
+<active-tag> </active-tag>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2282">00:38:02</age>
+<med>0</med>
+<local-preference>100</local-preference>
+<learned-from>10.255.0.2</learned-from>
+<as-path>I
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.10</to>
+<via>et-0/0/0.0</via>
+</nh>
+<nh>
+<to>10.254.0.14</to>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>192.0.2.0/25</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2313">00:38:33</age>
+<med>0</med>
+<local-preference>100</local-preference>
+<learned-from>10.255.0.1</learned-from>
+<as-path>I
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.10</to>
+<via>et-0/0/0.0</via>
+</nh>
+<nh>
+<to>10.254.0.14</to>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+<rt-entry>
+<active-tag> </active-tag>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2282">00:38:02</age>
+<med>0</med>
+<local-preference>100</local-preference>
+<learned-from>10.255.0.2</learned-from>
+<as-path>I
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.10</to>
+<via>et-0/0/0.0</via>
+</nh>
+<nh>
+<to>10.254.0.14</to>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>192.0.2.128/25</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2305">00:38:25</age>
+<med>0</med>
+<local-preference>100</local-preference>
+<learned-from>10.255.0.1</learned-from>
+<as-path>I
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.10</to>
+<via>et-0/0/0.0</via>
+</nh>
+<nh>
+<to>10.254.0.14</to>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+<rt-entry>
+<active-tag> </active-tag>
+<protocol-name>BGP</protocol-name>
+<preference>170</preference>
+<age junos:seconds="2282">00:38:02</age>
+<med>0</med>
+<local-preference>100</local-preference>
+<learned-from>10.255.0.2</learned-from>
+<as-path>I
+</as-path>
+<validation-state>unverified</validation-state>
+<nh>
+<selected-next-hop/>
+<to>10.254.0.10</to>
+<via>et-0/0/0.0</via>
+</nh>
+<nh>
+<to>10.254.0.14</to>
+<via>et-0/0/1.0</via>
+</nh>
+</rt-entry>
+</rt>
+<rt junos:style="brief">
+<rt-destination>224.0.0.5/32</rt-destination>
+<rt-entry>
+<active-tag>*</active-tag>
+<current-active/>
+<last-active/>
+<protocol-name>OSPF</protocol-name>
+<preference>10</preference>
+<age junos:seconds="2875">00:47:55</age>
+<metric>1</metric>
+<nh-type>MultiRecv</nh-type>
+</rt-entry>
+</rt>
+</route-table>
+</route-information>
+</rpc-reply>

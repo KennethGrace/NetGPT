@@ -4,12 +4,15 @@ Junos 23.4 switches (a QFX5120 core and two EX4400 office switches, renamed by
 lab/record_junos.py), and the CLI filtering that Junos's <command> RPC leaves to
 the driver. The switches were recorded while their EVPN overlay was down, every
 BGP session short of Established; core-bgp-established.xml is the core's sessions
-after it came up.
+after it came up. hq-core1 (vJunos-switch, an EX9214) and wan1 (vJunosEvolved, a
+PTX10001) are the enterprise lab's, recorded the same way.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -168,17 +171,78 @@ async def test_an_established_session_counts_each_prefix_once_where_it_arrived()
     assert north.peer_as == 65012 and north.received_prefixes == 2
 
 
-async def test_counters_are_read_from_each_port_that_is_up_one_at_a_time() -> None:
-    platform, session = junos("south")
+def as_one_reply(device: str, ports: list[str]) -> str:
+    """
+    A device's replies for each of several ports, recorded one port at a time, as one
+    reply for every port carries them: each reply's <physical-interface>, in one envelope.
+    """
+    replies = json.loads((JUNOS_FIXTURES / device / "replies.json").read_text())
+    texts = [
+        (JUNOS_FIXTURES / device / replies[
+            f"<get-interface-information><extensive/><interface-name>{port}</interface-name></get-interface-information>"
+        ]).read_text()
+        for port in ports
+    ]
+    interfaces = [re.search(r"<physical-interface>.*</physical-interface>", text, re.DOTALL).group(0) for text in texts]
+    return re.sub(r"<physical-interface>.*</physical-interface>", lambda _: "\n".join(interfaces), texts[0], flags=re.DOTALL)
+
+
+async def test_counters_are_read_from_every_port_in_one_request() -> None:
+    # Recorded from the enterprise lab's vJunos-switch: asked one port at a time, its 13 took 9 seconds,
+    # and a poll stamped them all with when the last arrived.
+    platform, session = junos("hq-core1")
     counters = {port.interface: port for port in await platform.interface_counters()}
+    assert session.asked == ["<get-interface-information><extensive/></get-interface-information>"]
+    # Its 46 other ports nobody configured, and Junos's own interfaces, aren't counted.
+    assert set(counters) == {f"ge-0/0/{number}" for number in range(10)} | {"ae11", "ae12", "ae13"}
+    edge = counters["ge-0/0/1"]
+    assert (edge.speed_bps, edge.in_octets, edge.out_octets, edge.in_packets, edge.out_packets) == (
+        10**9, 19824788, 920729583, 379040, 617826
+    )
+    assert (edge.in_errors, edge.out_errors, edge.in_discards, edge.out_discards, edge.carrier_transitions) == (0, 0, 0, 0, 1)
+
+
+async def test_junos_evolved_counts_its_link_flaps_too() -> None:
+    # Only the extensive level has them on Junos Evolved: statistics with detail has the errors without them.
+    counters = {port.interface: port for port in await junos("wan1")[0].interface_counters()}
+    assert len(counters) == 12
+    assert (counters["et-0/0/0"].speed_bps, counters["et-0/0/0"].carrier_transitions) == (4 * 10**11, 1)
+
+
+async def test_a_real_switch_s_counters_come_from_the_same_fields() -> None:
+    # The EX4400 was recorded when the driver asked one port at a time.
+    reply = as_one_reply("south", ["ge-0/0/19", "ge-0/0/22", "ge-0/0/23", "xe-0/2/0"])
+    counters = {port.interface: port for port in await junos("south", Scripted(reply))[0].interface_counters()}
     assert set(counters) == {"ge-0/0/19", "ge-0/0/22", "ge-0/0/23", "xe-0/2/0"}
-    assert len(session.asked) == 1 + len(counters)
     uplink = counters["xe-0/2/0"]
     assert (uplink.speed_bps, uplink.in_octets, uplink.out_octets, uplink.in_packets, uplink.out_packets) == (
         10**10, 487146091, 1186590941, 3466444, 10247703
     )
     assert (uplink.in_errors, uplink.in_discards, uplink.carrier_transitions) == (0, 0, 1)
     assert counters["ge-0/0/19"].speed_bps == 10**9
+
+
+async def test_a_configured_port_that_is_down_is_counted_and_one_nobody_configured_is_not() -> None:
+    def port(name: str, admin: str, oper: str, unit: str) -> str:
+        return (
+            f"<physical-interface><name>{name}</name><admin-status>{admin}</admin-status><oper-status>{oper}</oper-status>"
+            "<traffic-statistics><input-bytes>0</input-bytes><output-bytes>0</output-bytes><input-packets>0</input-packets>"
+            f"<output-packets>0</output-packets></traffic-statistics><logical-interface><name>{name}{unit}</name>"
+            "</logical-interface></physical-interface>"
+        )
+
+    reply = (
+        '<rpc-reply><interface-information>'
+        + port("ge-0/0/1", "up", "down", ".0")  # configured, and its cable pulled
+        + port("ge-0/0/2", "down", "down", ".16386")  # disabled
+        + port("ge-0/0/3", "up", "down", ".16386")  # nobody configured it
+        + port("ge-0/0/4", "up", "up", ".16386")  # nobody configured it, but something is plugged in
+        + "</interface-information></rpc-reply>"
+    )
+    counters = await junos("south", Scripted(reply))[0].interface_counters()
+    assert [(port.interface, port.oper_state) for port in counters] == [
+        ("ge-0/0/1", "down"), ("ge-0/0/2", "down"), ("ge-0/0/4", "up")
+    ]
 
 
 async def test_mac_and_arp_entries_name_the_logical_interface() -> None:

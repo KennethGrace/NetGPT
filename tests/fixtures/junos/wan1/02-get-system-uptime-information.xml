@@ -1,0 +1,33 @@
+<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" xmlns:junos="http://xml.juniper.net/junos/26.2R1.7-EVOI20260619095247-evo-builder-1/junos" message-id="2">
+<system-uptime-information xmlns="http://xml.juniper.net/junos/26.2R1.7-EVOI20260619095247-evo-builder-1/junos">
+<current-time>
+<date-time junos:seconds="1797229046">2026-12-14 06:17:26 UTC</date-time>
+</current-time>
+<time-source> LOCAL CLOCK </time-source>
+<node-booted-time>
+<date-time junos:seconds="1797226072">2026-12-14 05:27:52 UTC</date-time>
+<time-length junos:seconds="2974">00:49:34</time-length>
+</node-booted-time>
+<system-booted-time>
+<date-time junos:seconds="1797226073">2026-12-14 05:27:53 UTC</date-time>
+<time-length junos:seconds="2973">00:49:33</time-length>
+</system-booted-time>
+<protocols-started-time>
+<date-time junos:seconds="1797226160">2026-12-14 05:29:20 UTC</date-time>
+<time-length junos:seconds="2886">00:48:06</time-length>
+</protocols-started-time>
+<last-configured-time>
+<date-time junos:seconds="1797226130">2026-12-14 05:28:50 UTC</date-time>
+<time-length junos:seconds="2916">00:48:36</time-length>
+<user>root</user>
+</last-configured-time>
+<uptime-information>
+<date-time junos:seconds="1797229046">06:17:26</date-time>
+<up-time junos:seconds="2974">49 min</up-time>
+<active-user-count junos:format="0 users">0</active-user-count>
+<load-average-1>0.84</load-average-1>
+<load-average-5>1.32</load-average-5>
+<load-average-15>1.47</load-average-15>
+</uptime-information>
+</system-uptime-information>
+</rpc-reply>

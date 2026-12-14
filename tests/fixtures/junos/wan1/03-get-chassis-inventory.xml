@@ -1,0 +1,147 @@
+<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" xmlns:junos="http://xml.juniper.net/junos/26.2R1.7-EVOI20260619095247-evo-builder-1/junos" message-id="3">
+<chassis-inventory xmlns="http://xml.juniper.net/junos/26.2R1.7-EVOI20260619095247-evo-builder-1/junos-chassis">
+    <chassis junos:style="inventory">
+        <name>Chassis</name>
+        <serial-number>SERIAL</serial-number>
+        <description>JNP10001-36MR [PTX10001-36MR]</description>
+        <chassis-module>
+            <name>Routing Engine 0</name>
+            <part-number>BUILTIN</part-number>
+            <serial-number>SERIAL</serial-number>
+            <description>RE-JNP10001-36MR</description>
+        </chassis-module>
+        <chassis-module>
+            <name>CB 0</name>
+            <part-number>BUILTIN</part-number>
+            <serial-number>SERIAL</serial-number>
+            <description>Control Board</description>
+        </chassis-module>
+        <chassis-module>
+            <name>FPC 0</name>
+            <part-number>BUILTIN</part-number>
+            <serial-number>SERIAL</serial-number>
+            <description>FPC-JNP10001-36MR</description>
+            <chassis-sub-module>
+                <name>PIC 0</name>
+                <part-number>BUILTIN</part-number>
+                <serial-number>SERIAL</serial-number>
+                <description>8X400GE-MR + 4X100GE-MR</description>
+                <chassis-sub-sub-module>
+                    <name>Xcvr 0</name>
+                    <version>REV 01</version>
+                    <part-number>740-058732</part-number>
+                    <serial-number>SERIAL</serial-number>
+                    <description>QSFP-100GBASE-LR4</description>
+                </chassis-sub-sub-module>
+                <chassis-sub-sub-module>
+                    <name>Xcvr 1</name>
+                    <version>REV 01</version>
+                    <part-number>740-058732</part-number>
+                    <serial-number>SERIAL</serial-number>
+                    <description>QSFP-100GBASE-LR4</description>
+                </chassis-sub-sub-module>
+                <chassis-sub-sub-module>
+                    <name>Xcvr 2</name>
+                    <version>REV 01</version>
+                    <part-number>740-058732</part-number>
+                    <serial-number>SERIAL</serial-number>
+                    <description>QSFP-100GBASE-LR4</description>
+                </chassis-sub-sub-module>
+                <chassis-sub-sub-module>
+                    <name>Xcvr 3</name>
+                    <version>REV 01</version>
+                    <part-number>740-058732</part-number>
+                    <serial-number>SERIAL</serial-number>
+                    <description>QSFP-100GBASE-LR4</description>
+                </chassis-sub-sub-module>
+                <chassis-sub-sub-module>
+                    <name>Xcvr 4</name>
+                    <version>REV 01</version>
+                    <part-number>740-058732</part-number>
+                    <serial-number>SERIAL</serial-number>
+                    <description>QSFP-100GBASE-LR4</description>
+                </chassis-sub-sub-module>
+                <chassis-sub-sub-module>
+                    <name>Xcvr 5</name>
+                    <version>REV 01</version>
+                    <part-number>740-058732</part-number>
+                    <serial-number>SERIAL</serial-number>
+                    <description>QSFP-100GBASE-LR4</description>
+                </chassis-sub-sub-module>
+                <chassis-sub-sub-module>
+                    <name>Xcvr 6</name>
+                    <version>REV 01</version>
+                    <part-number>740-058732</part-number>
+                    <serial-number>SERIAL</serial-number>
+                    <description>QSFP-100GBASE-LR4</description>
+                </chassis-sub-sub-module>
+                <chassis-sub-sub-module>
+                    <name>Xcvr 7</name>
+                    <version>REV 01</version>
+                    <part-number>740-058732</part-number>
+                    <serial-number>SERIAL</serial-number>
+                    <description>QSFP-100GBASE-LR4</description>
+                </chassis-sub-sub-module>
+                <chassis-sub-sub-module>
+                    <name>Xcvr 8</name>
+                    <version>REV 01</version>
+                    <part-number>740-058732</part-number>
+                    <serial-number>SERIAL</serial-number>
+                    <description>QSFP-100GBASE-LR4</description>
+                </chassis-sub-sub-module>
+                <chassis-sub-sub-module>
+                    <name>Xcvr 9</name>
+                    <version>REV 01</version>
+                    <part-number>740-058732</part-number>
+                    <serial-number>SERIAL</serial-number>
+                    <description>QSFP-100GBASE-LR4</description>
+                </chassis-sub-sub-module>
+                <chassis-sub-sub-module>
+                    <name>Xcvr 10</name>
+                    <version>REV 01</version>
+                    <part-number>740-058732</part-number>
+                    <serial-number>SERIAL</serial-number>
+                    <description>QSFP-100GBASE-LR4</description>
+                </chassis-sub-sub-module>
+                <chassis-sub-sub-module>
+                    <name>Xcvr 11</name>
+                    <version>REV 01</version>
+                    <part-number>740-058732</part-number>
+                    <serial-number>SERIAL</serial-number>
+                    <description>QSFP-100GBASE-LR4</description>
+                </chassis-sub-sub-module>
+            </chassis-sub-module>
+        </chassis-module>
+        <chassis-module>
+            <name>SIB 0</name>
+            <part-number>BUILTIN</part-number>
+            <serial-number>SERIAL</serial-number>
+            <description>SIB-JNP10001-36MR</description>
+        </chassis-module>
+        <chassis-module>
+            <name>Fan Tray 0</name>
+            <description>JNP10001 Fan Tray, Front to Back Airflow - AFO</description>
+        </chassis-module>
+        <chassis-module>
+            <name>Fan Tray 1</name>
+            <description>JNP10001 Fan Tray, Front to Back Airflow - AFO</description>
+        </chassis-module>
+        <chassis-module>
+            <name>Fan Tray 2</name>
+            <description>JNP10001 Fan Tray, Front to Back Airflow - AFO</description>
+        </chassis-module>
+        <chassis-module>
+            <name>Fan Tray 3</name>
+            <description>JNP10001 Fan Tray, Front to Back Airflow - AFO</description>
+        </chassis-module>
+        <chassis-module>
+            <name>Fan Tray 4</name>
+            <description>JNP10001 Fan Tray, Front to Back Airflow - AFO</description>
+        </chassis-module>
+        <chassis-module>
+            <name>Fan Tray 5</name>
+            <description>JNP10001 Fan Tray, Front to Back Airflow - AFO</description>
+        </chassis-module>
+    </chassis>
+</chassis-inventory>
+</rpc-reply>

@@ -1,0 +1,326 @@
+<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" xmlns:junos="http://xml.juniper.net/junos/26.2R1.7-EVOI20260619095247-evo-builder-1/junos" message-id="11">
+<bgp-information xmlns="http://xml.juniper.net/junos/26.2R0/junos-routing">
+<bgp-peer junos:style="detail">
+<peer-address>10.255.0.1+179</peer-address>
+<peer-as>65000</peer-as>
+<local-address>10.255.0.21+39958</local-address>
+<local-as>65000</local-as>
+<description>hq-core1</description>
+<peer-group>hq</peer-group>
+<peer-cfg-rti>master</peer-cfg-rti>
+<peer-fwd-rti>master</peer-fwd-rti>
+<peer-type>Internal</peer-type>
+<peer-state>Established</peer-state>
+<peer-flags>Sync</peer-flags>
+<rsync-flags></rsync-flags>
+<last-state>OpenConfirm</last-state>
+<last-event>RecvKeepAlive</last-event>
+<last-error>None</last-error>
+<bgp-option-information>
+<export-policy>next-hop-self</export-policy>
+<send-community-type></send-community-type>
+<bgp-options>LocalAddress Refresh</bgp-options>
+<bgp-options2></bgp-options2>
+<bgp-options-extended>GracefulShutdownRcv</bgp-options-extended>
+<bgp-options-extended2></bgp-options-extended2>
+<local-address>10.255.0.21</local-address>
+<holdtime>90</holdtime>
+<preference>170</preference>
+<gshut-recv-local-preference>0</gshut-recv-local-preference>
+</bgp-option-information>
+<flap-count>0</flap-count>
+<elapsed-time junos:seconds="2315">38:35</elapsed-time>
+<recv-ebgp-origin-validation-state>Accept</recv-ebgp-origin-validation-state>
+<bgp-malformed-attributes>
+<malformed-information>
+<log-interval>300</log-interval>
+<route-limit>1000</route-limit>
+</malformed-information>
+</bgp-malformed-attributes>
+<peer-id>10.255.0.1</peer-id>
+<local-id>10.255.0.21</local-id>
+<active-holdtime>90</active-holdtime>
+<keepalive-interval>30</keepalive-interval>
+<group-index>0</group-index>
+<peer-index>0</peer-index>
+<snmp-index>0</snmp-index>
+<bgp-peer-iosession>
+<iosession-thread-name>bgpio-0</iosession-thread-name>
+<iosession-state>Enabled</iosession-state>
+</bgp-peer-iosession>
+<bgp-bfd>
+<bfd-configuration-state>disabled</bfd-configuration-state>
+<bfd-operational-state>down</bfd-operational-state>
+</bgp-bfd>
+<peer-restart-nlri-configured>inet-unicast</peer-restart-nlri-configured>
+<nlri-type-peer>inet-unicast</nlri-type-peer>
+<nlri-type-session>inet-unicast</nlri-type-session>
+<loop-check-display>AS loop check: Domain Scoped</loop-check-display>
+<peer-refresh-capability>2</peer-refresh-capability>
+<peer-4byte-as-capability-advertised>65000</peer-4byte-as-capability-advertised>
+<peer-addpath-not-supported/>
+<bgp-rib junos:style="detail">
+<name>inet.0</name>
+<rib-bit>20001</rib-bit>
+<bgp-rib-state>BGP restart is complete</bgp-rib-state>
+<send-state>in sync</send-state>
+<active-prefix-count>12</active-prefix-count>
+<received-prefix-count>12</received-prefix-count>
+<accepted-prefix-count>12</accepted-prefix-count>
+<suppressed-prefix-count>0</suppressed-prefix-count>
+<advertised-prefix-count>6</advertised-prefix-count>
+</bgp-rib>
+<peer-stale-route-time-configured>300</peer-stale-route-time-configured>
+<peer-no-restart/>
+<peer-restart-flags-received>Notification</peer-restart-flags-received>
+<peer-restart-nlri-negotiated>inet-unicast</peer-restart-nlri-negotiated>
+<peer-end-of-rib-received>inet-unicast</peer-end-of-rib-received>
+<peer-end-of-rib-sent>inet-unicast</peer-end-of-rib-sent>
+<peer-end-of-rib-scheduled></peer-end-of-rib-scheduled>
+<peer-no-llgr-restarter/>
+<peer-inb-conv-info junos:style="detail">
+<inb-conv-status>Complete</inb-conv-status>
+<inb-conv-time junos:seconds="0">0</inb-conv-time>
+<inb-conv-reason>Received end-of-rib for all NLRI</inb-conv-reason>
+</peer-inb-conv-info>
+<bgp-family-stat junos:style="detail">
+<nlri-type>inet-unicast</nlri-type>
+<bgp-nlri-send-time>0</bgp-nlri-send-time>
+<bgp-nlri-recv-time>1</bgp-nlri-recv-time>
+</bgp-family-stat>
+<last-received>12</last-received>
+<last-sent>2</last-sent>
+<last-checked>2315</last-checked>
+<input-messages>93</input-messages>
+<input-updates>8</input-updates>
+<input-refreshes>0</input-refreshes>
+<input-octets>2170</input-octets>
+<output-messages>89</output-messages>
+<output-updates>3</output-updates>
+<output-refreshes>0</output-refreshes>
+<output-octets>1831</output-octets>
+<bgp-output-queue>
+<number>1</number>
+<count>0</count>
+<table-name>inet.0</table-name>
+<rib-adv-nlri>inet-unicast</rib-adv-nlri>
+</bgp-output-queue>
+</bgp-peer>
+<bgp-peer junos:style="detail">
+<peer-address>10.255.0.2+54016</peer-address>
+<peer-as>65000</peer-as>
+<local-address>10.255.0.21+179</local-address>
+<local-as>65000</local-as>
+<description>hq-core2</description>
+<peer-group>hq</peer-group>
+<peer-cfg-rti>master</peer-cfg-rti>
+<peer-fwd-rti>master</peer-fwd-rti>
+<peer-type>Internal</peer-type>
+<peer-state>Established</peer-state>
+<peer-flags>Sync</peer-flags>
+<rsync-flags></rsync-flags>
+<last-state>OpenConfirm</last-state>
+<last-event>RecvKeepAlive</last-event>
+<last-error>None</last-error>
+<bgp-option-information>
+<export-policy>next-hop-self</export-policy>
+<send-community-type></send-community-type>
+<bgp-options>LocalAddress Refresh</bgp-options>
+<bgp-options2></bgp-options2>
+<bgp-options-extended>GracefulShutdownRcv</bgp-options-extended>
+<bgp-options-extended2></bgp-options-extended2>
+<local-address>10.255.0.21</local-address>
+<holdtime>90</holdtime>
+<preference>170</preference>
+<gshut-recv-local-preference>0</gshut-recv-local-preference>
+</bgp-option-information>
+<flap-count>0</flap-count>
+<elapsed-time junos:seconds="2282">38:02</elapsed-time>
+<recv-ebgp-origin-validation-state>Accept</recv-ebgp-origin-validation-state>
+<bgp-malformed-attributes>
+<malformed-information>
+<log-interval>300</log-interval>
+<route-limit>1000</route-limit>
+</malformed-information>
+</bgp-malformed-attributes>
+<peer-id>10.255.0.2</peer-id>
+<local-id>10.255.0.21</local-id>
+<active-holdtime>90</active-holdtime>
+<keepalive-interval>30</keepalive-interval>
+<group-index>0</group-index>
+<peer-index>1</peer-index>
+<snmp-index>1</snmp-index>
+<bgp-peer-iosession>
+<iosession-thread-name>bgpio-0</iosession-thread-name>
+<iosession-state>Enabled</iosession-state>
+</bgp-peer-iosession>
+<bgp-bfd>
+<bfd-configuration-state>disabled</bfd-configuration-state>
+<bfd-operational-state>down</bfd-operational-state>
+</bgp-bfd>
+<peer-restart-nlri-configured>inet-unicast</peer-restart-nlri-configured>
+<nlri-type-peer>inet-unicast</nlri-type-peer>
+<nlri-type-session>inet-unicast</nlri-type-session>
+<loop-check-display>AS loop check: Domain Scoped</loop-check-display>
+<peer-refresh-capability>2</peer-refresh-capability>
+<peer-4byte-as-capability-advertised>65000</peer-4byte-as-capability-advertised>
+<peer-addpath-not-supported/>
+<bgp-rib junos:style="detail">
+<name>inet.0</name>
+<rib-bit>20001</rib-bit>
+<bgp-rib-state>BGP restart is complete</bgp-rib-state>
+<send-state>in sync</send-state>
+<active-prefix-count>0</active-prefix-count>
+<received-prefix-count>12</received-prefix-count>
+<accepted-prefix-count>12</accepted-prefix-count>
+<suppressed-prefix-count>0</suppressed-prefix-count>
+<advertised-prefix-count>6</advertised-prefix-count>
+</bgp-rib>
+<peer-stale-route-time-configured>300</peer-stale-route-time-configured>
+<peer-no-restart/>
+<peer-restart-flags-received>Notification</peer-restart-flags-received>
+<peer-restart-nlri-negotiated>inet-unicast</peer-restart-nlri-negotiated>
+<peer-end-of-rib-received>inet-unicast</peer-end-of-rib-received>
+<peer-end-of-rib-sent>inet-unicast</peer-end-of-rib-sent>
+<peer-end-of-rib-scheduled></peer-end-of-rib-scheduled>
+<peer-no-llgr-restarter/>
+<peer-inb-conv-info junos:style="detail">
+<inb-conv-status>Complete</inb-conv-status>
+<inb-conv-time junos:seconds="1">1</inb-conv-time>
+<inb-conv-reason>Received end-of-rib for all NLRI</inb-conv-reason>
+</peer-inb-conv-info>
+<bgp-family-stat junos:style="detail">
+<nlri-type>inet-unicast</nlri-type>
+<bgp-nlri-send-time>1</bgp-nlri-send-time>
+<bgp-nlri-recv-time>1</bgp-nlri-recv-time>
+</bgp-family-stat>
+<last-received>26</last-received>
+<last-sent>2</last-sent>
+<last-checked>2282</last-checked>
+<input-messages>96</input-messages>
+<input-updates>12</input-updates>
+<input-refreshes>0</input-refreshes>
+<input-octets>2449</input-octets>
+<output-messages>88</output-messages>
+<output-updates>3</output-updates>
+<output-refreshes>0</output-refreshes>
+<output-octets>1812</output-octets>
+<bgp-output-queue>
+<number>1</number>
+<count>0</count>
+<table-name>inet.0</table-name>
+<rib-adv-nlri>inet-unicast</rib-adv-nlri>
+</bgp-output-queue>
+</bgp-peer>
+<bgp-peer junos:style="detail">
+<peer-address>100.64.1.0+34646</peer-address>
+<peer-as>64500</peer-as>
+<local-address>100.64.1.1+179</local-address>
+<local-as>65000</local-as>
+<description>carrier-a</description>
+<peer-group>carrier</peer-group>
+<peer-cfg-rti>master</peer-cfg-rti>
+<peer-fwd-rti>master</peer-fwd-rti>
+<peer-type>External</peer-type>
+<peer-state>Established</peer-state>
+<peer-flags>Sync</peer-flags>
+<rsync-flags></rsync-flags>
+<last-state>OpenConfirm</last-state>
+<last-event>RecvKeepAlive</last-event>
+<last-error>None</last-error>
+<bgp-option-information>
+<export-policy>to-carrier</export-policy>
+<import-policy>from-carrier</import-policy>
+<send-community-type></send-community-type>
+<bgp-options>PeerAS Refresh</bgp-options>
+<bgp-options2></bgp-options2>
+<bgp-options-extended>GracefulShutdownRcv</bgp-options-extended>
+<bgp-options-extended2></bgp-options-extended2>
+<holdtime>90</holdtime>
+<preference>170</preference>
+<gshut-recv-local-preference>0</gshut-recv-local-preference>
+</bgp-option-information>
+<flap-count>0</flap-count>
+<elapsed-time junos:seconds="2798">46:38</elapsed-time>
+<recv-ebgp-origin-validation-state>Reject</recv-ebgp-origin-validation-state>
+<bgp-malformed-attributes>
+<malformed-information>
+<log-interval>300</log-interval>
+<route-limit>1000</route-limit>
+</malformed-information>
+</bgp-malformed-attributes>
+<peer-id>100.64.1.0</peer-id>
+<local-id>10.255.0.21</local-id>
+<active-holdtime>90</active-holdtime>
+<keepalive-interval>30</keepalive-interval>
+<group-index>1</group-index>
+<peer-index>0</peer-index>
+<snmp-index>2</snmp-index>
+<bgp-peer-iosession>
+<iosession-thread-name>bgpio-0</iosession-thread-name>
+<iosession-state>Enabled</iosession-state>
+</bgp-peer-iosession>
+<bgp-bfd>
+<bfd-configuration-state>disabled</bfd-configuration-state>
+<bfd-operational-state>down</bfd-operational-state>
+</bgp-bfd>
+<local-interface-name>et-0/0/2.0</local-interface-name>
+<local-interface-index>522</local-interface-index>
+<peer-restart-nlri-configured>inet-unicast</peer-restart-nlri-configured>
+<nlri-type-peer>inet-unicast</nlri-type-peer>
+<nlri-type-session>inet-unicast</nlri-type-session>
+<loop-check-display>AS loop check: Domain Scoped</loop-check-display>
+<peer-refresh-capability>2</peer-refresh-capability>
+<peer-4byte-as-capability-advertised>64500</peer-4byte-as-capability-advertised>
+<peer-addpath-ronly-nlri>inet-unicast</peer-addpath-ronly-nlri>
+<peer-addpath-send-not-negotiated-nlri>inet-unicast</peer-addpath-send-not-negotiated-nlri>
+<bgp-rib junos:style="detail">
+<name>inet.0</name>
+<rib-bit>20000</rib-bit>
+<bgp-rib-state>BGP restart is complete</bgp-rib-state>
+<send-state>in sync</send-state>
+<active-prefix-count>6</active-prefix-count>
+<received-prefix-count>7</received-prefix-count>
+<accepted-prefix-count>7</accepted-prefix-count>
+<suppressed-prefix-count>0</suppressed-prefix-count>
+<advertised-prefix-count>9</advertised-prefix-count>
+</bgp-rib>
+<peer-stale-route-time-configured>300</peer-stale-route-time-configured>
+<peer-no-restart/>
+<peer-restart-flags-received>Notification</peer-restart-flags-received>
+<peer-restart-nlri-negotiated>inet-unicast</peer-restart-nlri-negotiated>
+<peer-end-of-rib-received>inet-unicast</peer-end-of-rib-received>
+<peer-end-of-rib-sent>inet-unicast</peer-end-of-rib-sent>
+<peer-end-of-rib-scheduled></peer-end-of-rib-scheduled>
+<peer-llgr-nlri-restarter>inet-unicast 00:00:00</peer-llgr-nlri-restarter>
+<peer-llgr-nlri-state-saved>inet-unicast</peer-llgr-nlri-state-saved>
+<peer-inb-conv-info junos:style="detail">
+<inb-conv-status>Complete</inb-conv-status>
+<inb-conv-time junos:seconds="2">2</inb-conv-time>
+<inb-conv-reason>Received end-of-rib for all NLRI</inb-conv-reason>
+</peer-inb-conv-info>
+<bgp-family-stat junos:style="detail">
+<nlri-type>inet-unicast</nlri-type>
+<bgp-nlri-send-time>0</bgp-nlri-send-time>
+<bgp-nlri-recv-time>1</bgp-nlri-recv-time>
+</bgp-family-stat>
+<last-received>8</last-received>
+<last-sent>16</last-sent>
+<last-checked>2798</last-checked>
+<input-messages>106</input-messages>
+<input-updates>11</input-updates>
+<input-refreshes>0</input-refreshes>
+<input-octets>2497</input-octets>
+<output-messages>108</output-messages>
+<output-updates>5</output-updates>
+<output-refreshes>0</output-refreshes>
+<output-octets>2236</output-octets>
+<bgp-output-queue>
+<number>1</number>
+<count>0</count>
+<table-name>inet.0</table-name>
+<rib-adv-nlri>inet-unicast</rib-adv-nlri>
+</bgp-output-queue>
+</bgp-peer>
+</bgp-information>
+</rpc-reply>

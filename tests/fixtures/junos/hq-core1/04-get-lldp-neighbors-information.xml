@@ -1,0 +1,84 @@
+<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" xmlns:junos="http://xml.juniper.net/junos/23.2R1.14/junos" message-id="4">
+<lldp-neighbors-information junos:style="brief">
+<lldp-neighbor-information>
+<lldp-local-port-id>ge-0/0/2</lldp-local-port-id>
+<lldp-local-parent-interface-name>-</lldp-local-parent-interface-name>
+<lldp-remote-chassis-id-subtype>Mac address</lldp-remote-chassis-id-subtype>
+<lldp-remote-chassis-id>00:1e:bd:3f:e0:00</lldp-remote-chassis-id>
+<lldp-remote-port-description>to hq-core1</lldp-remote-port-description>
+<lldp-remote-system-name>edge2.example.com</lldp-remote-system-name>
+</lldp-neighbor-information>
+<lldp-neighbor-information>
+<lldp-local-port-id>ge-0/0/1</lldp-local-port-id>
+<lldp-local-parent-interface-name>-</lldp-local-parent-interface-name>
+<lldp-remote-chassis-id-subtype>Mac address</lldp-remote-chassis-id-subtype>
+<lldp-remote-chassis-id>00:1e:f6:36:d6:00</lldp-remote-chassis-id>
+<lldp-remote-port-description>to hq-core1</lldp-remote-port-description>
+<lldp-remote-system-name>edge1.example.com</lldp-remote-system-name>
+</lldp-neighbor-information>
+<lldp-neighbor-information>
+<lldp-local-port-id>ge-0/0/8</lldp-local-port-id>
+<lldp-local-parent-interface-name>ae12</lldp-local-parent-interface-name>
+<lldp-remote-chassis-id-subtype>Mac address</lldp-remote-chassis-id-subtype>
+<lldp-remote-chassis-id>1a:17:14:ff:00:00</lldp-remote-chassis-id>
+<lldp-remote-port-description>to hq-core1</lldp-remote-port-description>
+<lldp-remote-system-name>hq-acc2</lldp-remote-system-name>
+</lldp-neighbor-information>
+<lldp-neighbor-information>
+<lldp-local-port-id>ge-0/0/6</lldp-local-port-id>
+<lldp-local-parent-interface-name>-</lldp-local-parent-interface-name>
+<lldp-remote-chassis-id-subtype>Mac address</lldp-remote-chassis-id-subtype>
+<lldp-remote-chassis-id>1a:6d:0b:ff:00:00</lldp-remote-chassis-id>
+<lldp-remote-port-description>to hq-core1</lldp-remote-port-description>
+<lldp-remote-system-name>dc-border2</lldp-remote-system-name>
+</lldp-neighbor-information>
+<lldp-neighbor-information>
+<lldp-local-port-id>ge-0/0/9</lldp-local-port-id>
+<lldp-local-parent-interface-name>ae13</lldp-local-parent-interface-name>
+<lldp-remote-chassis-id-subtype>Mac address</lldp-remote-chassis-id-subtype>
+<lldp-remote-chassis-id>1a:6f:15:ff:00:00</lldp-remote-chassis-id>
+<lldp-remote-port-description>to hq-core1</lldp-remote-port-description>
+<lldp-remote-system-name>hq-acc3</lldp-remote-system-name>
+</lldp-neighbor-information>
+<lldp-neighbor-information>
+<lldp-local-port-id>ge-0/0/7</lldp-local-port-id>
+<lldp-local-parent-interface-name>ae11</lldp-local-parent-interface-name>
+<lldp-remote-chassis-id-subtype>Mac address</lldp-remote-chassis-id-subtype>
+<lldp-remote-chassis-id>1a:89:13:ff:00:00</lldp-remote-chassis-id>
+<lldp-remote-port-description>to hq-core1</lldp-remote-port-description>
+<lldp-remote-system-name>hq-acc1</lldp-remote-system-name>
+</lldp-neighbor-information>
+<lldp-neighbor-information>
+<lldp-local-port-id>ge-0/0/5</lldp-local-port-id>
+<lldp-local-parent-interface-name>-</lldp-local-parent-interface-name>
+<lldp-remote-chassis-id-subtype>Mac address</lldp-remote-chassis-id-subtype>
+<lldp-remote-chassis-id>1a:bb:0a:ff:00:00</lldp-remote-chassis-id>
+<lldp-remote-port-description>to hq-core1</lldp-remote-port-description>
+<lldp-remote-system-name>dc-border1</lldp-remote-system-name>
+</lldp-neighbor-information>
+<lldp-neighbor-information>
+<lldp-local-port-id>ge-0/0/0</lldp-local-port-id>
+<lldp-local-parent-interface-name>-</lldp-local-parent-interface-name>
+<lldp-remote-chassis-id-subtype>Mac address</lldp-remote-chassis-id-subtype>
+<lldp-remote-chassis-id>2c:6b:f5:a3:66:c0</lldp-remote-chassis-id>
+<lldp-remote-port-description>to hq-core1</lldp-remote-port-description>
+<lldp-remote-system-name>hq-core2</lldp-remote-system-name>
+</lldp-neighbor-information>
+<lldp-neighbor-information>
+<lldp-local-port-id>ge-0/0/4</lldp-local-port-id>
+<lldp-local-parent-interface-name>-</lldp-local-parent-interface-name>
+<lldp-remote-chassis-id-subtype>Mac address</lldp-remote-chassis-id-subtype>
+<lldp-remote-chassis-id>6e:c3:04:33:05:d5</lldp-remote-chassis-id>
+<lldp-remote-port-description>to hq-core1</lldp-remote-port-description>
+<lldp-remote-system-name>wan2</lldp-remote-system-name>
+</lldp-neighbor-information>
+<lldp-neighbor-information>
+<lldp-local-port-id>ge-0/0/3</lldp-local-port-id>
+<lldp-local-parent-interface-name>-</lldp-local-parent-interface-name>
+<lldp-remote-chassis-id-subtype>Mac address</lldp-remote-chassis-id-subtype>
+<lldp-remote-chassis-id>7a:3e:5c:23:05:d5</lldp-remote-chassis-id>
+<lldp-remote-port-description>to hq-core1</lldp-remote-port-description>
+<lldp-remote-system-name>wan1</lldp-remote-system-name>
+</lldp-neighbor-information>
+</lldp-neighbors-information>
+</rpc-reply>

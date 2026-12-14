@@ -155,6 +155,19 @@ def int_of(element: ElementTree.Element | None, path: str) -> int | None:
     return int(text) if text is not None and text.isdigit() else None
 
 
+def in_use(physical: ElementTree.Element) -> bool:
+    """
+    Whether a port's counters are worth keeping: it is up, or someone configured it.
+    Junos lists every port of the chassis, and one nobody configured has only a
+    placeholder unit (SR Linux lists only the ports configured). A configured port
+    that is down is kept, so its going down is seen.
+    """
+    if text_of(physical, "oper-status") == "up" or text_of(physical, "admin-status") == "down":
+        return True
+    units = [text_of(logical, "name") or "" for logical in physical.findall("logical-interface")]
+    return any(not unit.endswith(UNCONFIGURED_UNIT) for unit in units)
+
+
 def instance_name(name: str | None) -> str:
     """The network instance, named as NetGPT names it on every platform."""
     return "default" if name in (None, "master") else name
@@ -416,22 +429,16 @@ class JunosPlatform(Platform):
         return found
 
     async def interface_counters(self) -> list[InterfaceCounters]:
-        # A whole switch at the extensive level (the only one with error counters) is most of a megabyte,
-        # so ask for the ports that are up, one at a time. A port that is down counts nothing new.
-        terse = await self._rpc("<get-interface-information><terse/></get-interface-information>")
-        ports = [
-            name
-            for physical in terse.iter("physical-interface")
-            if PORTS.match(name := text_of(physical, "name") or "") and text_of(physical, "oper-status") == "up"
-        ]
+        # Every port in one request, so the ports are read together: a poll stamps them all with one moment.
+        # Asked one port at a time, a vJunos-switch's 13 took 5 to 11 seconds, and its cables read as losing
+        # packets they hadn't. Only the extensive level counts link flaps on Junos Evolved (statistics with detail
+        # has the errors and drops, but not those): 600 KB for a vJunos-switch's 85 interfaces, in 2 to 3 seconds.
+        reply = await self._rpc("<get-interface-information><extensive/></get-interface-information>")
         found = []
-        for port in ports:
-            reply = await self._rpc(
-                f"<get-interface-information><extensive/><interface-name>{escape(port)}</interface-name></get-interface-information>"
-            )
-            physical = reply.find(".//physical-interface")
-            traffic = physical.find("traffic-statistics") if physical is not None else None
-            if traffic is None:
+        for physical in reply.iter("physical-interface"):
+            port = text_of(physical, "name") or ""
+            traffic = physical.find("traffic-statistics")
+            if not PORTS.match(port) or traffic is None or not in_use(physical):
                 continue
 
             def count(path: str, within: ElementTree.Element | None = physical) -> int:

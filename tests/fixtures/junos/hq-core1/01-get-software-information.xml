@@ -1,0 +1,438 @@
+<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" xmlns:junos="http://xml.juniper.net/junos/23.2R1.14/junos" message-id="1">
+<software-information>
+<host-name>hq-core1</host-name>
+<product-model>ex9214</product-model>
+<product-name>ex9214</product-name>
+<junos-version>23.2R1.14</junos-version>
+<package-information>
+<name>os-kernel</name>
+<package-name>os-kernel-prd-x86-64-20230613.7723847_builder_stable_12_232</package-name>
+<comment>JUNOS OS Kernel 64-bit  [20230613.7723847_builder_stable_12_232]</comment>
+</package-information>
+<package-information>
+<name>os-libs</name>
+<package-name>os-libs-12-x86-64-20230613.7723847_builder_stable_12_232</package-name>
+<comment>JUNOS OS libs [20230613.7723847_builder_stable_12_232]</comment>
+</package-information>
+<package-information>
+<name>os-runtime</name>
+<package-name>os-runtime-x86-64-20230613.7723847_builder_stable_12_232</package-name>
+<comment>JUNOS OS runtime [20230613.7723847_builder_stable_12_232]</comment>
+</package-information>
+<package-information>
+<name>zoneinfo</name>
+<package-name>os-zoneinfo-20230613.7723847_builder_stable_12_232</package-name>
+<comment>JUNOS OS time zone information [20230613.7723847_builder_stable_12_232]</comment>
+</package-information>
+<package-information>
+<name>netstack</name>
+<package-name>junos-net-prd-x86-64-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS network stack and utilities [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>junos-libs</name>
+<package-name>junos-libs-x86-64-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS libs [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>os-libs-compat32</name>
+<package-name>os-libs-compat32-12-x86-64-20230613.7723847_builder_stable_12_232</package-name>
+<comment>JUNOS OS libs compat32 [20230613.7723847_builder_stable_12_232]</comment>
+</package-information>
+<package-information>
+<name>os-compat32</name>
+<package-name>os-compat32-x86-64-20230613.7723847_builder_stable_12_232</package-name>
+<comment>JUNOS OS 32-bit compatibility [20230613.7723847_builder_stable_12_232]</comment>
+</package-information>
+<package-information>
+<name>junos-libs-compat32</name>
+<package-name>junos-libs-compat32-x86-64-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS libs compat32 [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>junos-runtime</name>
+<package-name>junos-runtime-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS runtime [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>vmguest</name>
+<package-name>jsim-pfe-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Packet Forwarding Engine Simulation Package [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>sflow-platform</name>
+<package-name>sflow-mx-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS sflow mx [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>py-extensions</name>
+<package-name>py-extensions-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS py extensions [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>py-base</name>
+<package-name>py-base-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS py base [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>os-vmguest</name>
+<package-name>os-vmguest-x86-64-20230613.7723847_builder_stable_12_232</package-name>
+<comment>JUNOS OS vmguest [20230613.7723847_builder_stable_12_232]</comment>
+</package-information>
+<package-information>
+<name>os-package</name>
+<package-name>os-package-20230612.204132_builder_stable_12</package-name>
+<comment>JUNOS OS package [20230612.204132_builder_stable_12]</comment>
+</package-information>
+<package-information>
+<name>os-modules-net</name>
+<package-name>os-modules-net-x86-64-20230613.7723847_builder_stable_12_232</package-name>
+<comment>JUNOS OS network modules [20230613.7723847_builder_stable_12_232]</comment>
+</package-information>
+<package-information>
+<name>os-crypto</name>
+<package-name>os-crypto-x86-64-20230613.7723847_builder_stable_12_232</package-name>
+<comment>JUNOS OS crypto [20230613.7723847_builder_stable_12_232]</comment>
+</package-information>
+<package-information>
+<name>os-boot-junos</name>
+<package-name>os-boot-junos-ve-x86-32-20230613.7723847_builder_stable_12_232</package-name>
+<comment>JUNOS OS boot-ve files [20230613.7723847_builder_stable_12_232]</comment>
+</package-information>
+<package-information>
+<name>na-telemetry</name>
+<package-name>na-telemetry-x86-32-23.2R1.14</package-name>
+<comment>JUNOS na telemetry [23.2R1.14]</comment>
+</package-information>
+<package-information>
+<name>junos-vmguest</name>
+<package-name>junos-vmguest-x86-64-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS vmguest  [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>junos-vmguest-platform</name>
+<package-name>junos-vmguest-nfx-3-x86-64-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS vmguest (NFX-3) [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>junos-libs-compat32-platform</name>
+<package-name>junos-libs-compat32-mx-x86-64-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS mx libs compat32 [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>junos-runtime-platform</name>
+<package-name>junos-runtime-mx-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS mx runtime [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>junos-rpd-telemetry-application</name>
+<package-name>junos-rpd-telemetry-application-x86-64-23.2R1.14</package-name>
+<comment>JUNOS RPD Telemetry Application [23.2R1.14]</comment>
+</package-information>
+<package-information>
+<name>junos-routing-mpls-oam-basic</name>
+<package-name>junos-routing-mpls-oam-basic-x86-64-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Routing mpls-oam-basic [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>junos-routing-mpls-oam-advanced</name>
+<package-name>junos-routing-mpls-oam-advanced-x86-64-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Routing mpls-oam-advanced [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>junos-routing-lsys</name>
+<package-name>junos-routing-lsys-x86-64-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Routing lsys [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>junos-routing-controller-internal</name>
+<package-name>junos-routing-controller-internal-x86-64-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Routing controller-internal [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>junos-routing-controller-external</name>
+<package-name>junos-routing-controller-external-x86-64-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Routing controller-external [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>junos-routing-compat32</name>
+<package-name>junos-routing-compat32-x86-64-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Routing 32-bit Compatible Version [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>junos-routing-aggregated</name>
+<package-name>junos-routing-aggregated-x86-64-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Routing aggregated [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>junos-redis</name>
+<package-name>junos-redis-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>Redis [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>junos-probe</name>
+<package-name>junos-probe-x86-64-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS probe utility [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>junos-platform</name>
+<package-name>junos-platform-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS common platform support [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>junos-openconfig</name>
+<package-name>junos-openconfig-x86-32-23.2R1.14</package-name>
+<comment>JUNOS Openconfig [23.2R1.14]</comment>
+</package-information>
+<package-information>
+<name>junos-net-platform</name>
+<package-name>junos-net-mtx-prd-x86-64-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS mtx network modules [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>junos-modules</name>
+<package-name>junos-modules-x86-64-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS modules [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>junos-modules-platform</name>
+<package-name>junos-modules-mx-x86-64-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS mx modules [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>junos-libs-platform</name>
+<package-name>junos-libs-mx-x86-64-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS mx libs [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>junos-l2-rsi</name>
+<package-name>junos-l2-rsi-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS L2 RSI Scripts [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>junos-jsqlsync</name>
+<package-name>junos-jsqlsync-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS SQL Sync Daemon [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>junos-dp-crypto-support-platform</name>
+<package-name>junos-dp-crypto-support-mtx-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS mtx Data Plane Crypto Support [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>junos-daemons</name>
+<package-name>junos-daemons-x86-64-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS daemons [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>junos-daemons-platform</name>
+<package-name>junos-daemons-mx-x86-64-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS mx daemons [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>junos-bbe-up</name>
+<package-name>junos-bbe-up-x86-64-23.2R1.14</package-name>
+<comment>JUNOS Broadband Edge User Plane Apps [23.2R1.14]</comment>
+</package-information>
+<package-information>
+<name>junos-appidd</name>
+<package-name>junos-appidd-mx-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS appidd-mx application-identification daemon [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jsim-wrlinux</name>
+<package-name>jsim-wrlinux-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Simulation Linux Package [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jsim-pfe-vmx</name>
+<package-name>jsim-pfe-vmx-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Simulation Package [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jsim-pfe-internal</name>
+<package-name>jsim-pfe-internal-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Simulation Package [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jservices-urlf</name>
+<package-name>jservices-urlf-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Services URL Filter package [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jservices-traffic-dird</name>
+<package-name>jservices-traffic-dird-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Services TLB Service PIC package [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jservices-telemetry</name>
+<package-name>jservices-telemetry-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Services Telemetry [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jservices-tcp-log</name>
+<package-name>jservices-tcp-log-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Services TCP-LOG [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jservices-ssl</name>
+<package-name>jservices-ssl-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Services SSL [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jservices-softwire</name>
+<package-name>jservices-softwire-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Services SOFTWIRE [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jservices-sfw</name>
+<package-name>jservices-sfw-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Services Stateful Firewall [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jservices-rtcom</name>
+<package-name>jservices-rtcom-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Services RTCOM [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jservices-rpm</name>
+<package-name>jservices-rpm-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Services RPM [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jservices-pcef</name>
+<package-name>jservices-pcef-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Services PCEF package [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jservices-nat</name>
+<package-name>jservices-nat-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Services NAT [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jservices-mss</name>
+<package-name>jservices-mss-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Services Mobile Subscriber Service Container package [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jservices-mobile</name>
+<package-name>jservices-mobile-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Services MobileNext Software package [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jservices-lrf</name>
+<package-name>jservices-lrf-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Services Logging Report Framework package [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jservices-llpdf</name>
+<package-name>jservices-llpdf-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Services LL-PDF Container package [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jservices-jflow</name>
+<package-name>jservices-jflow-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Services Jflow Container package [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jservices-jdpi</name>
+<package-name>jservices-jdpi-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Services Deep Packet Inspection package [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jservices-ipsec</name>
+<package-name>jservices-ipsec-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Services IPSec [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jservices-ids</name>
+<package-name>jservices-ids-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Services IDS [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jservices-idp</name>
+<package-name>jservices-idp-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS IDP Services [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jservices-hcm</name>
+<package-name>jservices-hcm-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Services HTTP Content Management package [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jservices-dnsf</name>
+<package-name>jservices-dnsf-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Services DNS Filter package (i386) [20230622.113721_builder_junos_232_r1] </comment>
+</package-information>
+<package-information>
+<name>jservices-crypto-base</name>
+<package-name>jservices-crypto-base-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Services Crypto [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jservices-cpcd</name>
+<package-name>jservices-cpcd-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Services Captive Portal and Content Delivery Container package [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jservices-cos</name>
+<package-name>jservices-cos-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Services COS [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jservices-appid</name>
+<package-name>jservices-appid-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS AppId Services [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jservices-alg</name>
+<package-name>jservices-alg-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Services Application Level Gateways [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jservices-aacl</name>
+<package-name>jservices-aacl-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Services AACL Container package [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jsd-jet-1</name>
+<package-name>jsd-x86-32-23.2R1.14-jet-1</package-name>
+<comment>JUNOS Extension Toolkit [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jpfe-aft</name>
+<package-name>jpfe-aft-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Packet Forwarding Engine Support (aft) [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jmrt-base</name>
+<package-name>jmrt-base-x86-64-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Juniper Malware Removal Tool (JMRT) [1.0.0+20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jinsight</name>
+<package-name>jinsight-x86-32-23.2R1.14</package-name>
+<comment>JUNOS J-Insight [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jdocs</name>
+<package-name>jdocs-x86-32-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS Online Documentation [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>jail-runtime</name>
+<package-name>jail-runtime-x86-32-20230613.7723847_builder_stable_12_232</package-name>
+<comment>JUNOS jail runtime [20230613.7723847_builder_stable_12_232]</comment>
+</package-information>
+<package-information>
+<name>fips-mode</name>
+<package-name>fips-mode-x86-64-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS FIPS mode utilities [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+<package-information>
+<name>dsa</name>
+<package-name>dsa-x86-64-20230622.113721_builder_junos_232_r1</package-name>
+<comment>JUNOS dsa [20230622.113721_builder_junos_232_r1]</comment>
+</package-information>
+</software-information>
+</rpc-reply>
