@@ -352,11 +352,19 @@ class BgpSession(BaseModel):
     network_instance: str
     peer_address: str
     peer_as: int | None = None
+    peer_router_id: str | None = Field(
+        None,
+        description=(
+            "The router ID the peer sent when the session opened. Sessions with one router share it, whichever "
+            "address each uses."
+        ),
+    )
     local_address: str | None = Field(
         None, description="The address the device sends from: configured, or chosen when the session came up."
     )
     local_as: int | None = None
     group: str | None = None
+    description: str | None = Field(None, description="The session's description, as configured: often the peer's name.")
     state: str = Field(
         description=(
             "Established when the session is up. Otherwise how far it got: Idle (not trying), Connect or Active "

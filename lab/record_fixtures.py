@@ -13,6 +13,11 @@ committing: a redeploy changes MAC addresses, and the tests that name them. For 
 WAN lab:
 
     python lab/record_fixtures.py --inventory lab/wan/inventory.yml --out tests/fixtures/srlinux/wan
+
+The enterprise lab has more than SR Linux, so name its SR Linux devices:
+
+    python lab/record_fixtures.py --inventory lab/enterprise/inventory.yml --out tests/fixtures/srlinux/enterprise \\
+        --devices br1 dc-border1 --tables bgp
 """
 
 from __future__ import annotations
@@ -41,6 +46,8 @@ TABLES: dict[str, Callable[[SRLinuxPlatform], Awaitable[list | tuple]]] = {
     "ospf": lambda platform: platform.ospf_interfaces(),
     # What the device says about itself: its name, its software, its chassis, and when it started.
     "system": lambda platform: platform.system(),
+    # Every network instance's BGP neighbors.
+    "bgp": lambda platform: platform.bgp_sessions(),
 }
 
 
@@ -62,9 +69,9 @@ class Recording(httpx.AsyncBaseTransport):
         await self.inner.aclose()
 
 
-async def record(inventory: Inventory, out: Path, tables: list[str]) -> None:
-    """Query every device for each table and write each response to its own file."""
-    for device in inventory.devices:
+async def record(inventory: Inventory, out: Path, tables: list[str], names: list[str] | None = None) -> None:
+    """Query every device (or those named) for each table and write each response to its own file."""
+    for device in [inventory.get(name) for name in names] if names else inventory.devices:
         folder = out / device.name
         folder.mkdir(parents=True, exist_ok=True)
         for table in tables:
@@ -84,8 +91,11 @@ def main() -> None:
         "--out", type=Path, default=Path("tests/fixtures/srlinux/lab"), help="Where to write the fixtures."
     )
     parser.add_argument("--tables", nargs="+", choices=list(TABLES), default=list(TABLES), help="The tables to record (default: all).")
+    parser.add_argument(
+        "--devices", nargs="+", help="The devices to record (default: every device), such as an inventory's SR Linux ones."
+    )
     args = parser.parse_args()
-    asyncio.run(record(Inventory.load(args.inventory), args.out, args.tables))
+    asyncio.run(record(Inventory.load(args.inventory), args.out, args.tables, args.devices))
 
 
 if __name__ == "__main__":

@@ -49,6 +49,50 @@ async def test_arp_table_shows_fabric_and_attached_host() -> None:
     assert ("ethernet-1/1.0", "192.168.11.2", "AA:C1:AB:53:FD:C8") in entries
 
 
+BGP = "/network-instance[name=*]/protocols/bgp/neighbor"
+
+
+@pytest.mark.anyio
+async def test_bgp_sessions_say_each_peer_and_its_router_id_in_every_network_instance() -> None:
+    platform, requests = leaf1({BGP: "enterprise/dc-border1/bgp.json"}, "dc-border1")
+    async with platform:
+        sessions = {(session.network_instance, session.peer_address): session for session in await platform.bgp_sessions()}
+    # One get for every network instance's neighbors.
+    assert requests == ["/network-instance[name=*]/protocols/bgp/neighbor[peer-address=*]"]
+    underlay = sessions["default", "10.254.1.4"]
+    assert (underlay.peer_as, underlay.peer_router_id, underlay.description, underlay.group) == (65100, "10.255.1.1", "dc-spine1", "underlay")
+    assert (underlay.local_address, underlay.local_as, underlay.state, underlay.families) == ("10.254.1.5", 65103, "Established", ["ipv4-unicast"])
+    assert (underlay.flaps, underlay.received_prefixes, underlay.active_prefixes, underlay.last_error) == (0, 4, 4, None)
+    # The EVPN overlay to the same spine's loopback, which sent the same router ID.
+    overlay = sessions["default", "10.255.1.1"]
+    assert (overlay.peer_router_id, overlay.peer_as, overlay.families, overlay.received_prefixes) == ("10.255.1.1", 65500, ["evpn"], 25)
+    # The IP-VRF's sessions to the HQ cores.
+    assert {(session.peer_address, session.description) for (instance, _), session in sessions.items() if instance == "prod"} == {
+        ("10.254.2.0", "hq-core1"), ("10.254.2.2", "hq-core2")
+    }
+
+
+@pytest.mark.anyio
+async def test_a_session_that_went_down_says_which_side_sent_the_notification_that_ended_it() -> None:
+    # br1 with carrier-b's peer AS set wrong: carrier-b opened as 64501, and br1 refused it.
+    platform, _ = leaf1({BGP: "enterprise/br1/bgp-carrier-b-down.json"}, "br1")
+    async with platform:
+        sessions = {session.description: session for session in await platform.bgp_sessions()}
+    down = sessions["carrier-b"]
+    assert (down.state, down.peer_as, down.flaps, down.received_prefixes) == ("Active", 64599, 1, 0)
+    assert down.last_error == "Open Message Error (Bad Peer As), sent to the peer"
+    # The router ID it sent when the session last opened.
+    assert down.peer_router_id == "100.64.2.0"
+    assert (sessions["carrier-a"].state, sessions["carrier-a"].last_error) == ("Established", None)
+
+
+@pytest.mark.anyio
+async def test_a_device_without_bgp_has_no_sessions() -> None:
+    platform, _ = leaf1({BGP: "enterprise/hq-acc1/bgp.json"}, "hq-acc1")
+    async with platform:
+        assert await platform.bgp_sessions() == []
+
+
 @pytest.mark.anyio
 async def test_a_port_in_a_lag_names_it_and_a_device_without_lags_has_none() -> None:
     platform, _ = leaf1({"/interface[name=*]/subinterface": "enterprise/hq-acc1/interfaces.json"}, "hq-acc1")

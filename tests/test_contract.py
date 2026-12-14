@@ -24,12 +24,13 @@ from netgpt.forwarding import trace_path
 from netgpt.inventory import Credentials, Device, Inventory
 from netgpt.platforms.junos import JunosPlatform
 from netgpt.platforms.nxos import NxosPlatform
+from netgpt.platforms.srlinux import SRLinuxPlatform
 from netgpt.server import build_server
 from netgpt.statistics import Poller
 from netgpt.views import make_view
 from netgpt.web import build_app
 
-from fakes import CommandReplay, FakePlatform, NetconfReplay, QueuedPlatform, ScriptedOllama, recorded_lab, recorded_wan
+from fakes import CommandReplay, FakePlatform, NetconfReplay, QueuedPlatform, ScriptedOllama, recorded_lab, recorded_wan, replay
 from schemas import SCHEMA, check, published
 
 TOKEN = "correct-horse-battery-staple"
@@ -171,10 +172,25 @@ async def test_the_recorded_juniper_switches_tables_match_the_schema() -> None:
         platform = JunosPlatform(device, Credentials(username="netgpt", password_env="UNUSED"), session=NetconfReplay(name))
         found["OspfInterface"] += await platform.ospf_interfaces()
         found["OspfNeighbor"] += await platform.ospf_neighbors()
+        found["BgpSession"] += await platform.bgp_sessions()
     for record, items in found.items():
         assert items, record
         for item in items:
             check(record, item.model_dump(mode="json"))
+
+
+@pytest.mark.anyio
+async def test_the_recorded_sr_linux_bgp_sessions_match_the_schema(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("NETGPT_TEST_PASSWORD", "not-used-by-the-mock")
+    found = []
+    for name, fixture in (("br1", "bgp.json"), ("br1", "bgp-carrier-b-down.json"), ("dc-border1", "bgp.json"), ("dc-spine1", "bgp.json")):
+        transport, _ = replay({"/network-instance[name=*]/protocols/bgp": f"enterprise/{name}/{fixture}"})
+        device = Device(name=name, host="192.0.2.1", platform="nokia_srlinux", credentials="lab")
+        async with SRLinuxPlatform(device, Credentials(username="admin", password_env="NETGPT_TEST_PASSWORD"), transport=transport) as platform:
+            found += await platform.bgp_sessions()
+    assert len(found) == 18
+    for item in found:
+        check("BgpSession", item.model_dump(mode="json"))
 
 
 @pytest.mark.anyio

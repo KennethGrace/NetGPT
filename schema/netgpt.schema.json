@@ -73,6 +73,18 @@
           ],
           "default": null
         },
+        "peer_router_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The router ID the peer sent when the session opened. Sessions with one router share it, whichever address each uses."
+        },
         "local_address": {
           "anyOf": [
             {
@@ -106,6 +118,18 @@
             }
           ],
           "default": null
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The session's description, as configured: often the peer's name."
         },
         "state": {
           "description": "Established when the session is up. Otherwise how far it got: Idle (not trying), Connect or Active (trying to open a TCP connection to the peer, and failing: Active does not mean up), OpenSent, OpenConfirm.",
@@ -177,9 +201,11 @@
         "network_instance",
         "peer_address",
         "peer_as",
+        "peer_router_id",
         "local_address",
         "local_as",
         "group",
+        "description",
         "state",
         "last_error",
         "flags",

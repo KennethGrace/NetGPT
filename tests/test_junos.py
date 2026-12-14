@@ -184,6 +184,15 @@ async def test_bgp_sessions_say_who_each_peers_with_from_where_and_how_far_it_go
     assert [(session.state, session.peer_as) for session in await platform.bgp_sessions()] == [("Active", 65011), ("Active", 65012)]
 
 
+async def test_a_session_says_the_router_id_its_peer_sent_and_its_description() -> None:
+    platform, _ = junos("wan1")
+    sessions = {session.peer_address: session for session in await platform.bgp_sessions()}
+    carrier = sessions["100.64.1.0"]
+    assert (carrier.peer_router_id, carrier.description, carrier.peer_as, carrier.group) == ("100.64.1.0", "carrier-a", 64500, "carrier")
+    # An iBGP session to a loopback: the router ID is the peer's own loopback.
+    assert (sessions["10.255.0.1"].peer_router_id, sessions["10.255.0.1"].description) == ("10.255.0.1", "hq-core1")
+
+
 async def test_an_established_session_counts_each_prefix_once_where_it_arrived() -> None:
     reply = (JUNOS_FIXTURES / "core-bgp-established.xml").read_text()
     platform, _ = junos("core", Scripted(reply))

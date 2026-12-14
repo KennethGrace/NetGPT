@@ -18,7 +18,7 @@ The tools return typed records grouped by network layer (LLDP adjacencies, MAC t
 | `mac_table`      | Layer 2 forwarding entries across many devices, or those for a MAC, a VLAN, or a port.  |
 | `arp_table`      | ARP bindings across many devices, or those for an address, a network, a MAC, or a port. |
 | `routes`         | The routing table of a network instance (VRF) across many devices: IPv4, and IPv6 where the platform reads it. Or each device's route for a destination, and the routes inside it. |
-| `bgp_sessions`   | Each device's BGP sessions: the peer and local addresses and AS numbers, the state, the last error, the address families, and the prefixes received. |
+| `bgp_sessions`   | Each device's BGP sessions: the peer and local addresses and AS numbers, the peer's router ID, the session's description, the state, the last error, the address families, and the prefixes received. |
 | `ospf_neighbors` | Each device's OSPF neighbors: the interface and area, the neighbor's router ID and address, and the adjacency's state. |
 | `ospf_interfaces`| The interfaces each device runs OSPF on: area and its type, network type, cost, passive or not, authentication, hello and dead intervals, MTU, and the DR and BDR. For each network two routers share, the settings their ends disagree on, and how the other interfaces are set. |
 | `topology`       | The network as one graph at layer 2, at layer 3, or as OSPF sees it, merged from every device's tables, with the evidence for each link. Or the part of it around a device, a host, a MAC, a network, or a link. |
@@ -281,7 +281,7 @@ sweep_networks:
 
 | Platform        | Transport           | Status                                                                 |
 |-----------------|---------------------|------------------------------------------------------------------------|
-| `nokia_srlinux` | JSON-RPC over HTTPS | All tools verified against SR Linux 25.10.5 in the lab. The tests replay responses recorded there. `bgp_sessions` isn't implemented yet; the OSPF tools are, against the WAN lab. |
+| `nokia_srlinux` | JSON-RPC over HTTPS | All tools verified against SR Linux 25.10.5 in the lab. The tests replay responses recorded there. The OSPF tools are verified against the WAN lab, and `bgp_sessions` against the enterprise lab. |
 | `juniper_junos` | NETCONF over SSH    | Every tool but `ping` and `ping_sweep`, verified against Junos 23.4R2 on a QFX5120 and two EX4400s, and the OSPF tools against vJunos-switch 23.2 and vJunosEvolved 26.2 in the enterprise lab. The tests replay replies recorded there, the switches' renamed. |
 | `cisco_nxos`    | CLI over SSH, `\| json` | Every tool but `ping`, `ping_sweep`, and `bgp_sessions`, verified against NX-OS 7.0(3)I7(7) on two Nexus 9396PXs and 7.3(8)N1(1) on two Nexus 5548UPs. The tests replay replies recorded there, trimmed and made anonymous. |
 

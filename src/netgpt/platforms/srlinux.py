@@ -19,6 +19,7 @@ from netgpt.inventory import Credentials, Device
 from netgpt.platforms.base import Platform, PlatformError, aggregated
 from netgpt.primitives import (
     ArpEntry,
+    BgpSession,
     CommandOutput,
     Interface,
     InterfaceCounters,
@@ -62,10 +63,18 @@ QUEUE_PATHS = [
     "/qos/interfaces/interface[interface-id=*]/output/queues/queue[queue-name=*]/queue-statistics/aggregate-statistics",
     "/qos/interfaces/interface[interface-id=*]/output/queues/queue[queue-name=*]/forwarding-class",
 ]
-# Every OSPF instance's interfaces, with their neighbors, and its router ID. Narrow paths, so the link-state
-# database stays on the device.
 # What the router says about itself, in one get: its name, its software and when it started, and its chassis.
 SYSTEM_PATHS = ["/system/name", "/system/information", "/platform/chassis"]
+# Every BGP neighbor in every network instance, whole: about 3 KB a neighbor, and {} on a device without BGP. Its
+# routes are in the instance's RIB, not under it.
+BGP_PATH = "/network-instance[name=*]/protocols/bgp/neighbor[peer-address=*]"
+# BGP's states, as BGP's RFC and Junos spell them; SR Linux writes them in lowercase.
+BGP_STATES = {
+    "idle": "Idle", "connect": "Connect", "active": "Active", "opensent": "OpenSent", "openconfirm": "OpenConfirm",
+    "established": "Established",
+}
+# Every OSPF instance's interfaces, with their neighbors, and its router ID. Narrow paths, so the link-state
+# database stays on the device.
 OSPF_PATHS = [
     "/network-instance[name=*]/protocols/ospf/instance[name=*]/area[area-id=*]/interface[interface-name=*]",
     "/network-instance[name=*]/protocols/ospf/instance[name=*]/router-id",
@@ -158,6 +167,56 @@ def moment(value: Any) -> datetime | None:
     try:
         return datetime.fromisoformat(value).replace(microsecond=0)
     except ValueError:
+        return None
+
+
+def bgp_session(device: str, instance: str, neighbor: dict[str, Any]) -> BgpSession:
+    """One BGP neighbor's session, as SR Linux reports it in a network instance."""
+    state = str(neighbor.get("session-state", "unknown"))
+    established = state == "established"
+    # The families configured on the session; each counts the routes it received and uses.
+    families = [family for family in as_list(neighbor.get("afi-safi")) if family.get("admin-state") == "enable"]
+    transitions = int_or_none(neighbor.get("established-transitions"))
+    return BgpSession(
+        device=device,
+        network_instance=instance,
+        peer_address=str(neighbor["peer-address"]),
+        peer_as=int_or_none(neighbor.get("peer-as")),
+        peer_router_id=router_or_none(neighbor.get("peer-router-id")),
+        local_address=neighbor.get("transport", {}).get("local-address"),
+        local_as=int_or_none(neighbor.get("local-as", {}).get("as-number")),
+        group=neighbor.get("peer-group"),
+        description=neighbor.get("description"),
+        state=BGP_STATES.get(state, state),
+        last_error=last_notification(neighbor),
+        flags=["admin-state disable"] if neighbor.get("admin-state") == "disable" else [],
+        families=[str(family["afi-safi-name"]).split(":")[-1] for family in families],
+        # Each time it became established but this one, it went down again.
+        flaps=None if transitions is None else max(0, transitions - (1 if established else 0)),
+        received_prefixes=sum(int_or_none(family.get("received-routes")) or 0 for family in families) if families else None,
+        active_prefixes=sum(int_or_none(family.get("active-routes")) or 0 for family in families) if families else None,
+    )
+
+
+def last_notification(neighbor: dict[str, Any]) -> str | None:
+    """
+    The last notification on a session, sent or received: which side ended it, and why. A router sends one when it
+    finds something wrong in what the peer sent, such as an AS other than the one configured for it.
+    """
+    found = []
+    for messages, way in (("sent-messages", "sent to the peer"), ("received-messages", "from the peer")):
+        counts = neighbor.get(messages, {})
+        if counts.get("last-notification-error-code"):
+            code, subcode = counts["last-notification-error-code"], counts.get("last-notification-error-subcode")
+            found.append((str(counts.get("last-notification-time", "")), f"{code}{f' ({subcode})' if subcode else ''}, {way}"))
+    return max(found)[1] if found else None
+
+
+def int_or_none(value: Any) -> int | None:
+    """Read a number, which SR Linux sends as a string when it has 64 bits."""
+    try:
+        return None if value is None else int(value)
+    except (TypeError, ValueError):
         return None
 
 
@@ -500,6 +559,14 @@ class SRLinuxPlatform(Platform):
                     ports.append(OspfPort(name, ids.get((name, ospf["name"])), area["area-id"], area_type, interface,
                                           authentication, keychain))
         return ports
+
+    async def bgp_sessions(self) -> list[BgpSession]:
+        state = await self._get_state(BGP_PATH)
+        found = []
+        for instance in as_list(state.get("network-instance")):
+            for neighbor in as_list(instance.get("protocols", {}).get("bgp", {}).get("neighbor")):
+                found.append(bgp_session(self.device.name, instance["name"], neighbor))
+        return found
 
     async def ospf_interfaces(self) -> list[OspfInterface]:
         return [
