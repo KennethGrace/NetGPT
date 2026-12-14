@@ -227,6 +227,37 @@ def recording(app: ASGIApp, seen: list[tuple[str, Any]]) -> ASGIApp:
 
 
 @pytest.mark.anyio
+async def test_two_pages_on_one_host_each_keep_their_own_sign_in(inventory: Inventory, fake: FakeIssuer) -> None:
+    # A browser keeps cookies by host, not by port: one browser, two pages on one host, as two netgpt-chat --web
+    # behind one machine's forwarded ports are.
+    pages: dict[int, ASGIApp] = {}
+
+    async def by_port(scope: Scope, receive: Receive, send: Send) -> None:
+        await pages[scope["server"][1]](scope, receive, send)
+
+    async with contextlib.AsyncExitStack() as stack:
+        for port in (8080, 8084):
+            sign_in = SignIn(fake.url, CLIENT, fake.clients[CLIENT], transport=fake.transport)
+            engine = Engine(inventory, platforms={"fake": FakePlatform})
+            client = await stack.enter_async_context(Client(build_server(engine, display=True)))
+            http = await stack.enter_async_context(ScriptedOllama(says("Two leaves.")).client())
+            chat = Chat(client, http, "scripted", {})
+            await chat.start()
+            pages[port] = build_app(chat, None, engine, sign_in, port=port)
+        browser = await stack.enter_async_context(httpx.AsyncClient(transport=httpx.ASGITransport(app=by_port)))
+        for port, username in ((8080, "ada"), (8084, "grace")):
+            started = await browser.get(f"http://netgpt.test:{port}/sign-in")
+            assert started.headers["set-cookie"].startswith(f"{PENDING_COOKIE}_{port}=")
+            assert (await browser.get(fake.authorize(started.headers["location"], username))).status_code == 200
+        # Signing in to the second page left the first one's session alone.
+        for port, username in ((8080, "ada"), (8084, "grace")):
+            conversation = await browser.get(f"http://netgpt.test:{port}/api/conversation")
+            assert conversation.status_code == 200 and conversation.json()["person"] == username
+            assert (await browser.get(f"http://netgpt.test:{port}/api/v1/devices")).status_code == 200
+        assert {cookie.name for cookie in browser.cookies.jar} == {f"{COOKIE}_8080", f"{COOKIE}_8084"}
+
+
+@pytest.mark.anyio
 async def test_a_signed_in_person_reaches_a_remote_engine_as_themselves(inventory: Inventory, fake: FakeIssuer) -> None:
     service = build_service(
         Engine(inventory, platforms={"fake": FakePlatform}), None, issuer=Issuer(fake.url, SERVED, transport=fake.transport)

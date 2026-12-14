@@ -177,7 +177,7 @@ class RemoteEngine:
 
     def api(self, page: str | Access, sign_in: SignIn | None = None) -> Starlette:
         """
-        The engine's API for a page: a request page admits (the page's token, in its cookie or as a bearer token)
+        The engine's API for a page: a request page admits (the page's token, in the cookie it names or as a bearer token)
         goes on to the engine with the chat's login, and one from a person signed in through sign_in with their own;
         the engine's answer comes back. Mount it at /api/v1.
         """
@@ -187,7 +187,8 @@ class RemoteEngine:
 
         async def forward(request: Request) -> Response:
             try:
-                signed_in = await sign_in.session(request.cookies.get(COOKIE, "")) if sign_in is not None else None
+                held = request.cookies.get(page.cookie or COOKIE, "")
+                signed_in = await sign_in.session(held) if sign_in is not None else None
                 if signed_in is None:
                     await page.admit(request)
             except LoginError as error:

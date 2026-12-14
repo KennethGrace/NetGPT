@@ -168,16 +168,35 @@ def read_assets(folder: Traversable, prefix: str = "") -> dict[str, tuple[bytes,
     return found
 
 
-def build_app(chat: Chat, token: str | None, engine: Engine | RemoteEngine, sign_in: SignIn | None = None) -> Starlette:
+def cookie_names(port: int | None) -> tuple[str, str]:
+    """
+    The page's cookies' names: its session's (or its token's), and a sign-in's while it is under way. A browser keeps
+    cookies by host, not by port, so two pages on one host would share them and sign each other out: a page served on
+    a port names them after it.
+    """
+    if port is None:
+        return COOKIE, PENDING_COOKIE
+    return f"{COOKIE}_{port}", f"{PENDING_COOKIE}_{port}"
+
+
+def build_app(
+    chat: Chat,
+    token: str | None,
+    engine: Engine | RemoteEngine,
+    sign_in: SignIn | None = None,
+    port: int | None = None,
+) -> Starlette:
     """
     Build the web app serving one conversation, for people signed in through sign_in's issuer, or else for browsers
     holding the token, with the engine's API beside it at /api/v1, which the page reads the network from: its own
-    engine's, or a remote engine's passed through.
+    engine's, or a remote engine's passed through. port is the port it is served on, which its cookies are named after
+    (cookie_names).
     """
     if sign_in is None and not token:
         raise ValueError("The page needs a token, or an issuer to sign people in.")
     assets = read_assets(files("netgpt") / "static")
     expected = token.encode() if token and sign_in is None else None
+    cookie, pending = cookie_names(port)
     busy = asyncio.Lock()
     running: set[asyncio.Task[None]] = set()
 
@@ -185,12 +204,12 @@ def build_app(chat: Chat, token: str | None, engine: Engine | RemoteEngine, sign
         """The person signed in through the issuer, if any. LoginError if the issuer can't be asked."""
         if sign_in is None:
             return None
-        return await sign_in.session(request.cookies.get(COOKIE, ""))
+        return await sign_in.session(request.cookies.get(cookie, ""))
 
     async def signed_in(request: Request) -> bool:
         if sign_in is not None:
             return await person(request) is not None
-        return expected is not None and secrets.compare_digest(request.cookies.get(COOKIE, "").encode(), expected)
+        return expected is not None and secrets.compare_digest(request.cookies.get(cookie, "").encode(), expected)
 
     def requires_sign_in(endpoint: Endpoint) -> Endpoint:
         async def guarded(request: Request) -> Response:
@@ -224,7 +243,7 @@ def build_app(chat: Chat, token: str | None, engine: Engine | RemoteEngine, sign
         if offered is not None and expected is not None and secrets.compare_digest(offered.encode(), expected):
             # Swap the token in the link for a cookie, and drop it from the address bar.
             response = RedirectResponse("./", status_code=303, headers=SECURITY_HEADERS)
-            response.set_cookie(COOKIE, offered, max_age=COOKIE_MAX_AGE, httponly=True, samesite="strict")
+            response.set_cookie(cookie, offered, max_age=COOKIE_MAX_AGE, httponly=True, samesite="strict")
             return response
         try:
             admitted = await signed_in(request)
@@ -245,7 +264,7 @@ def build_app(chat: Chat, token: str | None, engine: Engine | RemoteEngine, sign
             return notice(str(error), 503)
         response = RedirectResponse(address, status_code=303, headers=SECURITY_HEADERS)
         # Lax, not Strict: the browser comes back from the issuer's site, and this cookie must come with it.
-        response.set_cookie(PENDING_COOKIE, state, max_age=SIGN_IN_TIME, httponly=True, samesite="lax")
+        response.set_cookie(pending, state, max_age=SIGN_IN_TIME, httponly=True, samesite="lax")
         return response
 
     async def finish_sign_in(request: Request) -> Response:
@@ -255,7 +274,7 @@ def build_app(chat: Chat, token: str | None, engine: Engine | RemoteEngine, sign
         if "error" in query:
             why = query.get("error_description") or query["error"]
             return notice(f"The issuer didn't sign you in: {why}.", 401)
-        state, held = query.get("state", ""), request.cookies.get(PENDING_COOKIE, "")
+        state, held = query.get("state", ""), request.cookies.get(pending, "")
         if not state or not held or not secrets.compare_digest(state.encode(), held.encode()):
             return notice("This sign-in didn't start in this browser, or took too long.", 400)
         try:
@@ -265,16 +284,16 @@ def build_app(chat: Chat, token: str | None, engine: Engine | RemoteEngine, sign
         except LoginError as error:
             return notice(str(error), 503)
         response = HTMLResponse(SIGNED_IN_PAGE, headers=SECURITY_HEADERS)
-        response.set_cookie(COOKIE, sid, max_age=COOKIE_MAX_AGE, httponly=True, samesite="strict")
-        response.delete_cookie(PENDING_COOKIE, httponly=True, samesite="lax")
+        response.set_cookie(cookie, sid, max_age=COOKIE_MAX_AGE, httponly=True, samesite="strict")
+        response.delete_cookie(pending, httponly=True, samesite="lax")
         return response
 
     async def sign_out(request: Request) -> Response:
         """Sign out of the page, and of the issuer too, which then sends the browser back to sign in again."""
         assert sign_in is not None
-        address = sign_in.end(request.cookies.get(COOKIE, ""), str(request.base_url))
+        address = sign_in.end(request.cookies.get(cookie, ""), str(request.base_url))
         response = RedirectResponse(address or "./", status_code=303, headers=SECURITY_HEADERS)
-        response.delete_cookie(COOKIE, httponly=True, samesite="strict")
+        response.delete_cookie(cookie, httponly=True, samesite="strict")
         return response
 
     # What the page's (i) card says about this NetGPT, and what a bug report would want.
@@ -354,7 +373,7 @@ def build_app(chat: Chat, token: str | None, engine: Engine | RemoteEngine, sign
         return Response(status_code=204, headers=SECURITY_HEADERS)
 
     # The page's API takes the page's cookie: a person's session, or the page's token.
-    access = Access(expected.decode() if expected else None, cookie=COOKIE, sessions=sign_in)
+    access = Access(expected.decode() if expected else None, cookie=cookie, sessions=sign_in)
     signing_in = [Route("/sign-in", start_sign_in), Route("/signed-in", finish_sign_in), Route("/sign-out", sign_out)]
     return Starlette(
         routes=[
@@ -374,6 +393,6 @@ async def serve(
 ) -> None:
     """Serve the chat page, and the engine's API, until interrupted."""
     # No access log: the first request's URL carries the token, and a sign-in's return its code.
-    app = build_app(chat, token, engine, sign_in)
+    app = build_app(chat, token, engine, sign_in, port)
     config = uvicorn.Config(app, host=host, port=port, log_level="warning", access_log=False)
     await uvicorn.Server(config).serve()
