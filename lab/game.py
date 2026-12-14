@@ -27,6 +27,7 @@ from the repository root with the lab deployed:
     python lab/game.py --lab wan --no-history --model ...                   # without what changed since before the break
     python lab/game.py --lab wan --no-events --model ...                    # without what is going on, in list_devices
     python lab/game.py --lab wan --anywhere --seed 1 --model ...            # the same rounds as another game with seed 1
+    python lab/game.py --lab enterprise --model ...                         # BGP, VLAN, and loss faults in the enterprise lab
     python lab/game.py --scoreboard                                         # add --answers to read them
     python lab/game.py --rejudge --model ... --ollama ...                   # judge every round again
     python lab/game.py --judge M --judge-ollama URL --model ... --ollama ...  # the judge on a server of its own
@@ -190,8 +191,8 @@ JUDGEMENT = {
     "required": ["blamed_device", "blamed_problem", "also_blamed", "hedges", "reason", "verdict"],
 }
 
-# Every device a fault can be on: the names looked for in what the judge says is blamed.
-DEVICES = {fault.device for fault in [*gremlin.FAULTS.values(), *gremlin.VARIANTS.values()]}
+# Every device a diagnosis may blame, in each lab: the names looked for in what the judge says is blamed.
+DEVICES = {name: gremlin.blameable(lab) for name, lab in gremlin.LABS.items()}
 
 
 class Watcher(TerminalObserver):
@@ -271,7 +272,8 @@ async def judge(http: httpx.AsyncClient, model: str, fault: Fault, answer: str, 
         raise ChatError(f"The judge, {model}, gave no verdict: {reply.get('message')!r}") from error
     # A diagnosis that hedges, or doesn't blame the fault's device, missed, whatever the judge's verdict says. One
     # that blames another device as well is at best partly right: following it would change something that isn't broken.
-    named = {device for device in DEVICES if device in blamed} - ({other.device} if other else set())
+    devices = DEVICES[gremlin.LAB_OF[fault.name].name]
+    named = {device for device in devices if device in blamed} - ({other.device} if other else set())
     # A cable's fault is found by blaming the cable, which names both its ends, or either end alone.
     ends = set(fault.link) if fault.link is not None else {fault.device}
     if hedges or not named & ends:

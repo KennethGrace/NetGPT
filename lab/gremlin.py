@@ -6,11 +6,15 @@ model and keeps score.)
 
 The gremlin writes configuration over SR Linux's JSON-RPC API with the lab's login.
 It is a lab tool, apart from NetGPT, which stays read-only: the model never sees the
-gremlin or what it did.
+gremlin or what it did. It reads OSPF and BGP through NetGPT's own drivers, to tell
+when a lab is whole, so routers on other platforms count too.
 
-It knows two labs: the fabric (lab/netgpt.clab.yml, static routes) and the WAN
-(lab/wan/wan.clab.yml, OSPF across three sites), each with faults of its own. Run it
-from the repository root with the lab deployed:
+It knows three labs: the fabric (lab/netgpt.clab.yml, static routes), the WAN
+(lab/wan/wan.clab.yml, OSPF across three sites), and the enterprise lab
+(lab/enterprise/enterprise.clab.yml: an HQ campus, a datacenter, branches on two
+carriers, and the internet), each with faults of its own. In the enterprise lab it
+breaks only the SR Linux devices. Run it from the repository root with the lab
+deployed:
 
     python lab/gremlin.py break             # break something at random and print the complaint
     python lab/gremlin.py break --fault loop
@@ -22,6 +26,7 @@ from the repository root with the lab deployed:
     python lab/gremlin.py --lab wan break --fault mtu hello  # or two named ones
     python lab/gremlin.py --lab wan break --anywhere         # a fault wherever it can go, not its usual place
     python lab/gremlin.py --lab wan break --fault passive@hq-dc:ethernet-1/1.0
+    python lab/gremlin.py --lab enterprise break --fault peeras
 
 Each WAN fault has a usual place, and variants: the same mistake on another
 interface or router, with the complaint its symptoms would bring. A fault always
@@ -41,6 +46,7 @@ What it broke is kept in the lab's .gremlin.json until it is repaired.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
 import random
@@ -49,13 +55,16 @@ import shlex
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 
 import httpx
 
 from netgpt.inventory import Inventory
+from netgpt.platforms import PlatformError, connect
 
 VALID = "All changes are valid."
 DISCARDED = "All changes have been discarded. Leaving candidate mode."
@@ -109,6 +118,16 @@ class Fault:
         return f"{self.name}@{self.where}" if self.where else self.name
 
 
+class Probe(NamedTuple):
+    """A ping from an SR Linux device that answers when its lab is whole."""
+
+    device: str
+    destination: str
+    # One of the device's addresses to ping from, or None for the address facing the destination.
+    source: str | None = None
+    network_instance: str = "default"
+
+
 @dataclass(frozen=True)
 class Lab:
     """
@@ -120,14 +139,19 @@ class Lab:
     name: str
     inventory: Path
     hosts: dict[str, str]
-    # Pings (device, destination, source address or None) that all answer when the lab is whole. They also
-    # refill ARP and MAC tables a repair emptied.
-    probes: tuple[tuple[str, str, str | None], ...]
+    # Pings (device, destination, source address or None, and a network instance if not the default) that all
+    # answer when the lab is whole. They also refill ARP and MAC tables a repair emptied.
+    probes: tuple[Probe | tuple[str, str, str | None], ...]
     faults: dict[str, Fault]
     state: Path
     # How many full OSPF neighbors each router has when the lab is whole. OSPF routes around a broken
     # adjacency, so pings alone can't tell it is back.
     adjacencies: dict[str, int] = field(default_factory=dict)
+    # How many established BGP sessions each router has when the lab is whole, every network instance's.
+    sessions: dict[str, int] = field(default_factory=dict)
+    # Seconds a repaired lab may take to be whole again. BGP takes longer than OSPF: a session that comes back
+    # has to open, then carry its routes on through the carriers and the WAN.
+    settles: float = 90.0
     # Pings per probe: a lab whose datapath drops the odd packet gets a few tries.
     tries: int = 1
     # Faults to break together, on different devices, whose complaints don't contradict each other. Broken
@@ -138,6 +162,8 @@ class Lab:
     variants: dict[str, tuple[Fault, ...]] = field(default_factory=dict)
     # What containerlab names a device's container, before the device's name: clab-, then the lab's name.
     containers: str = ""
+    # Routers outside the inventory that a diagnosis may blame: a carrier's, say. The inventory names the rest.
+    outside: tuple[str, ...] = ()
 
 
 FABRIC_HOSTS = {"host1": "192.168.11.2", "host2": "192.168.12.2", "host3": "192.168.12.3"}
@@ -767,11 +793,11 @@ def linux_name(port: str) -> str:
     return "e" + port.removeprefix("ethernet-").replace("/", "-")
 
 
-def loss_fault(cable: LossyCable) -> Fault:
+def loss_fault(cable: LossyCable, name: str = "loss") -> Fault:
     """A cable that loses some of what one end sends, made with netem on that end's port."""
     device = linux_name(cable.port)
     return Fault(
-        name="loss",
+        name=name,
         device=cable.sender,
         breaks=(),
         repairs=(),
@@ -884,12 +910,188 @@ WAN = Lab(
     containers="clab-wan-",
 )
 
-LABS = {lab.name: lab for lab in (FABRIC, WAN)}
+ENTERPRISE_HOSTS = {
+    "hq-user1": "10.10.110.11",
+    "hq-user2": "10.10.110.12",
+    "hq-user3": "10.10.110.13",
+    "hq-phone1": "10.10.120.11",
+    "hq-phone2": "10.10.120.12",
+    "dc-app1": "10.50.10.11",
+    "dc-app2": "10.50.10.12",
+    "dc-db1": "10.50.20.11",
+    "br1-user1": "10.21.10.11",
+    "br2-user1": "10.22.10.11",
+    "br3-user1": "10.23.10.11",
+    "inet-srv1": "198.51.100.140",
+    "inet-srv2": "203.0.113.140",
+}
+
+
+def cut_off(user: str, branch: str) -> str:
+    """The complaint when a branch can reach nothing beyond itself, and nothing beyond it can reach the branch."""
+    return (
+        f"{user}, at the {branch} branch, can't reach anything outside the branch: not HQ, the datacenter, the other "
+        f"branches, or the internet. Nobody outside the branch can reach {user} either. Everyone else reaches everything."
+    )
+
+
+# The enterprise lab's faults are on its SR Linux devices only: the branches, the access switches, and the
+# datacenter's fabric. Three cut a branch off, each its own way, so the model has to look rather than guess.
+ENTERPRISE_FAULTS = {
+    fault.name: fault
+    for fault in [
+        Fault(
+            name="peeras",
+            device="br2",
+            breaks=("set / network-instance default protocols bgp group carrier-a peer-as 64501",),
+            repairs=("set / network-instance default protocols bgp group carrier-a peer-as 64500",),
+            complaint=cut_off("br2-user1", "br2"),
+            answer=(
+                "br2's BGP group carrier-a, for its one session, to carrier-a (100.64.1.4), has peer AS 64501, "
+                "carrier-b's AS, where carrier-a is AS 64500. So br2 refuses carrier-a's OPEN message (Bad Peer AS), "
+                "the session never comes up, and br2 neither learns routes nor announces its own: its users' network, "
+                "10.22.10.0/24, is cut off from everything beyond the branch. carrier-a is as it should be: its sessions "
+                "to wan1 and br1 are up."
+            ),
+            clues=(("peer as", "peer-as", "64501", "bad peer", "as number", "autonomous system"),),
+            takes=10.0,
+        ),
+        Fault(
+            name="shut",
+            device="br3",
+            breaks=("set / network-instance default protocols bgp neighbor 100.64.2.4 admin-state disable",),
+            repairs=("delete / network-instance default protocols bgp neighbor 100.64.2.4 admin-state",),
+            complaint=cut_off("br3-user1", "br3"),
+            answer=(
+                "br3's BGP session to carrier-b (100.64.2.4), its only way out, is administratively disabled on br3 "
+                "(admin-state disable), so br3 doesn't try to open it: br3 neither learns routes nor announces its own, "
+                "and its users' network, 10.23.10.0/24, is cut off from everything beyond the branch. carrier-b is as it "
+                "should be: its sessions to wan2 and br1 are up."
+            ),
+            clues=(("admin", "disabled", "shut"),),
+            takes=10.0,
+        ),
+        Fault(
+            name="prefix",
+            device="br1",
+            breaks=(
+                "delete / routing-policy prefix-set br1 prefix 10.21.10.0/24 mask-length-range exact",
+                "set / routing-policy prefix-set br1 prefix 10.21.100.0/24 mask-length-range exact",
+            ),
+            repairs=(
+                "delete / routing-policy prefix-set br1 prefix 10.21.100.0/24 mask-length-range exact",
+                "set / routing-policy prefix-set br1 prefix 10.21.10.0/24 mask-length-range exact",
+            ),
+            complaint=cut_off("br1-user1", "br1"),
+            answer=(
+                "br1's prefix-set br1, which its export policy own-prefixes matches toward both carriers, lists "
+                "10.21.100.0/24 where its users' network, 10.21.10.0/24, belongs: a typo. So br1 announces only its "
+                "loopback, 10.255.2.1/32, and nothing beyond the branch has a route to br1's users: br1-user1's packets "
+                "get out, but the replies never find their way back. Both of br1's BGP sessions are up, and the "
+                "carriers, WAN routers, and cores are as they should be."
+            ),
+            clues=(("prefix", "policy", "export", "announc", "advertis", "10.21.100"),),
+            takes=10.0,
+        ),
+        Fault(
+            name="vlan",
+            device="hq-acc2",
+            breaks=(
+                "delete / network-instance vlan110 interface ethernet-1/1.0",
+                "set / network-instance vlan120 interface ethernet-1/1.0",
+            ),
+            repairs=(
+                "delete / network-instance vlan120 interface ethernet-1/1.0",
+                "set / network-instance vlan110 interface ethernet-1/1.0",
+            ),
+            complaint=(
+                "hq-user2, at HQ, can't reach anything, not even hq-user1 and hq-user3, who are on the same network at "
+                "HQ. Everyone else, HQ's phones included, reaches everything."
+            ),
+            answer=(
+                "On hq-acc2, ethernet-1/1, the port to hq-user2, is in the voice VLAN's mac-vrf, vlan120, where it "
+                "belongs in the users' mac-vrf, vlan110, as the user ports on the other access switches are. So "
+                "hq-user2 (10.10.110.12) is bridged onto the voice network, apart from its own network and its gateway, "
+                "10.10.110.1. The cores and the other access switches are as they should be."
+            ),
+            clues=(("vlan120", "vlan 120", "voice"),),
+            takes=10.0,
+        ),
+    ]
+}
+
+# The fabric spreads its flows over both spines, so a lossy cable in it loses only the flows hashed onto it. Broken
+# live, the flows between HQ and dc-db1 crossed this one (about 5% lost each way, in two runs of 200 pings a pair),
+# and the branches' flows to dc-db1 crossed dc-spine2.
+ENTERPRISE_FAULTS["lossy"] = loss_fault(
+    LossyCable(
+        "dc-spine1", "ethernet-1/1", "dc-leaf1", "ethernet-1/49", "dc-spine1's link to dc-leaf1",
+        "About one ping in twenty between HQ and the datacenter's database server, dc-db1, goes unanswered, whether HQ's "
+        "users and phones ping dc-db1 or dc-db1 pings them. Pings between dc-db1 and the branches all answer, and so do "
+        "pings from HQ to the other servers and among HQ's own hosts. Nothing is down.",
+        "part of what reaches dc-leaf1's servers through dc-spine1, which is the way HQ's traffic to dc-db1 goes",
+    ),
+    name="lossy",
+)
+
+ENTERPRISE = Lab(
+    name="enterprise",
+    inventory=Path("lab/enterprise/inventory.yml"),
+    hosts=ENTERPRISE_HOSTS,
+    # The datacenter's servers from their leaves, in the prod VRF, and each branch's user from its router. HQ's
+    # access switches only bridge, and its cores are Junos, so HQ's hosts are pinged from the branches, and so
+    # are the datacenter, the other branches, and the internet, from each branch's gateway address. Both leaves
+    # own the servers' gateway address, so a server's reply goes to whichever leaf it sends on: dc-app1's bond
+    # sends to dc-leaf2, and dc-leaf1 never hears its replies.
+    probes=(
+        Probe("dc-leaf2", ENTERPRISE_HOSTS["dc-app1"], network_instance="prod"),
+        Probe("dc-leaf1", ENTERPRISE_HOSTS["dc-db1"], network_instance="prod"),
+        Probe("dc-leaf2", ENTERPRISE_HOSTS["dc-app2"], network_instance="prod"),
+        Probe("br1", ENTERPRISE_HOSTS["br1-user1"]),
+        Probe("br2", ENTERPRISE_HOSTS["br2-user1"]),
+        Probe("br3", ENTERPRISE_HOSTS["br3-user1"]),
+        Probe("br1", ENTERPRISE_HOSTS["hq-user1"], "10.21.10.1"),
+        Probe("br2", ENTERPRISE_HOSTS["hq-user2"], "10.22.10.1"),
+        Probe("br3", ENTERPRISE_HOSTS["hq-user3"], "10.23.10.1"),
+        Probe("br1", ENTERPRISE_HOSTS["hq-phone1"], "10.21.10.1"),
+        Probe("br2", ENTERPRISE_HOSTS["hq-phone2"], "10.22.10.1"),
+        Probe("br1", ENTERPRISE_HOSTS["dc-app1"], "10.21.10.1"),
+        Probe("br2", ENTERPRISE_HOSTS["dc-db1"], "10.22.10.1"),
+        Probe("br3", ENTERPRISE_HOSTS["dc-app2"], "10.23.10.1"),
+        Probe("br2", ENTERPRISE_HOSTS["br3-user1"], "10.22.10.1"),
+        Probe("br1", ENTERPRISE_HOSTS["inet-srv1"], "10.21.10.1"),
+        Probe("br3", ENTERPRISE_HOSTS["inet-srv2"], "10.23.10.1"),
+    ),
+    faults=ENTERPRISE_FAULTS,
+    state=Path("lab/enterprise/.gremlin.json"),
+    adjacencies={"hq-core1": 5, "hq-core2": 5, "wan1": 2, "wan2": 2},
+    sessions={
+        "hq-core1": 7, "hq-core2": 7, "wan1": 3, "wan2": 3, "br1": 2, "br2": 1, "br3": 1, "dc-border1": 6,
+        "dc-border2": 6, "dc-spine1": 8, "dc-spine2": 8, "dc-leaf1": 4, "dc-leaf2": 4,
+    },
+    tries=3,
+    settles=120.0,
+    containers="clab-enterprise-",
+    outside=("edge1", "edge2", "isp-a", "isp-b", "carrier-a", "carrier-b"),
+)
+
+LABS = {lab.name: lab for lab in (FABRIC, WAN, ENTERPRISE)}
 # Every fault, by name, whichever lab it is in. The names don't repeat across labs.
 FAULTS = {name: fault for lab in LABS.values() for name, fault in lab.faults.items()}
 LAB_OF = {name: lab for lab in LABS.values() for name in lab.faults}
-# Every variant, by key (passive@hq-dc:ethernet-1/1.0), the usual places included.
-VARIANTS = {fault.key: fault for lab in LABS.values() for faults in lab.variants.values() for fault in faults}
+# Every variant, by key (passive@hq-dc:ethernet-1/1.0), the usual places included, and every fault with a place.
+VARIANTS = {
+    fault.key: fault
+    for lab in LABS.values()
+    for fault in [*lab.faults.values(), *(variant for variants in lab.variants.values() for variant in variants)]
+}
+
+
+def blameable(lab: Lab) -> set[str]:
+    """Every device a diagnosis in a lab may blame: the inventory's, the routers outside it, and each fault's."""
+    faults = [*lab.faults.values(), *(variant for variants in lab.variants.values() for variant in variants)]
+    named = {device.name for device in Inventory.load(lab.inventory).devices} | set(lab.outside)
+    return named | {fault.device for fault in faults} | {end for fault in faults for end in fault.link or ()}
 
 
 def fault_named(name: str) -> Fault:
@@ -1005,9 +1207,12 @@ def in_container(lab: Lab, name: str, commands: tuple[str, ...]) -> str:
     return "".join(output)
 
 
-def answers(inventory: Inventory, device: str, destination: str, source: str | None, tries: int = 1) -> bool:
+def answers(
+    inventory: Inventory, device: str, destination: str, source: str | None, tries: int = 1, network_instance: str = "default"
+) -> bool:
     """Whether a ping from a device, optionally from one of its addresses, gets a reply to any of its tries."""
-    command = f"ping {destination} network-instance default -c {tries} -i 0.2 -W 1" + (f" -I {source}" if source else "")
+    command = f"ping {destination} network-instance {network_instance} -c {tries} -i 0.2 -W 1"
+    command += f" -I {source}" if source else ""
     try:
         output = cli(inventory, device, [command])
     except GremlinError as error:
@@ -1017,29 +1222,59 @@ def answers(inventory: Inventory, device: str, destination: str, source: str | N
     return received is not None and received.group(1) != "0"
 
 
-def full_neighbors(inventory: Inventory, device: str) -> int:
-    """How many OSPF neighbors a router has in the full state."""
-    output = cli(inventory, device, ["show network-instance default protocols ospf neighbor"])
-    return len(re.findall(r"\|\s+\S+\s+\S+\s+full\s", output))
+def routing_wrong(inventory: Inventory, lab: Lab) -> list[str]:
+    """
+    What the lab's routing says is still wrong: a router without all of its full OSPF
+    neighbors, or all of its established BGP sessions. Read through NetGPT's drivers,
+    so a router on any platform the inventory has counts.
+    """
+
+    async def read(name: str) -> list[str]:
+        wrong = []
+        try:
+            async with connect(inventory, name) as platform:
+                if name in lab.adjacencies:
+                    found = sum(neighbor.state == "full" for neighbor in await platform.ospf_neighbors())
+                    if found != lab.adjacencies[name]:
+                        wrong.append(f"{name} has {found} full OSPF neighbors, not {lab.adjacencies[name]}")
+                if name in lab.sessions:
+                    found = sum(session.state == "Established" for session in await platform.bgp_sessions())
+                    if found != lab.sessions[name]:
+                        wrong.append(f"{name} has {found} established BGP sessions, not {lab.sessions[name]}")
+        except PlatformError as error:
+            wrong.append(f"{name} couldn't be read: {error}")
+        return wrong
+
+    async def every() -> list[list[str]]:
+        return await asyncio.gather(*(read(name) for name in dict.fromkeys([*lab.adjacencies, *lab.sessions])))
+
+    return [line for lines in asyncio.run(every()) for line in lines]
 
 
-def settle(inventory: Inventory, lab: Lab, timeout: float = 90.0) -> list[str]:
+def settle(inventory: Inventory, lab: Lab, timeout: float | None = None) -> list[str]:
     """
-    Wait for the lab to be whole: every probe answering, and every OSPF adjacency
-    full. A repaired interface takes a moment to come back, and an adjacency longer.
-    Returns what is still wrong when time runs out.
+    Wait for the lab to be whole: every probe answering, every OSPF adjacency full,
+    and every BGP session established. A repaired interface takes a moment to come
+    back, an adjacency longer, and a BGP session's routes longer still. Returns what
+    is still wrong when time runs out (the lab's settles, unless timeout says).
     """
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + (lab.settles if timeout is None else timeout)
+    probes = [Probe(*probe) for probe in lab.probes]
+
+    def unanswered(probe: Probe) -> bool:
+        return not answers(inventory, probe.device, probe.destination, probe.source, lab.tries, probe.network_instance)
+
     while True:
-        wrong = [
-            f"{device} to {destination}" + (f" from {source}" if source else "")
-            for device, destination, source in lab.probes
-            if not answers(inventory, device, destination, source, lab.tries)
-        ]
-        for device, expected in lab.adjacencies.items():
-            found = full_neighbors(inventory, device)
-            if found != expected:
-                wrong.append(f"{device} has {found} full OSPF neighbors, not {expected}")
+        # The pings run side by side, from several devices, and the routing is read meanwhile.
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            routing = pool.submit(routing_wrong, inventory, lab)
+            failed = list(pool.map(unanswered, probes))
+            wrong = [
+                f"{probe.device} to {probe.destination}"
+                + (f" from {probe.source}" if probe.source else "")
+                + (f" in {probe.network_instance}" if probe.network_instance != "default" else "")
+                for probe, missed in zip(probes, failed) if missed
+            ] + routing.result()
         if not wrong or time.monotonic() > deadline:
             return wrong
         time.sleep(2)
