@@ -1,0 +1,34 @@
+# br3: branch router, eBGP to its carriers. Written by ../make_configs.py: change it there.
+set / system lldp admin-state enable
+set / system lldp interface mgmt0 admin-state disable
+set / interface ethernet-1/1 description "WAN to carrier-b"
+set / interface ethernet-1/1 admin-state enable
+set / interface ethernet-1/1 subinterface 0 ipv4 admin-state enable
+set / interface ethernet-1/1 subinterface 0 ipv4 address 100.64.2.5/31
+set / interface ethernet-1/10 description "br3 LAN"
+set / interface ethernet-1/10 admin-state enable
+set / interface ethernet-1/10 subinterface 0 ipv4 admin-state enable
+set / interface ethernet-1/10 subinterface 0 ipv4 address 10.23.10.1/24
+set / interface system0 admin-state enable
+set / interface system0 subinterface 0 ipv4 admin-state enable
+set / interface system0 subinterface 0 ipv4 address 10.255.2.3/32
+set / network-instance default type default
+set / network-instance default router-id 10.255.2.3
+set / network-instance default interface ethernet-1/1.0
+set / network-instance default interface ethernet-1/10.0
+set / network-instance default interface system0.0
+set / routing-policy prefix-set br3 prefix 10.23.10.0/24 mask-length-range exact
+set / routing-policy prefix-set br3 prefix 10.255.2.3/32 mask-length-range exact
+set / routing-policy policy own-prefixes statement 10 match prefix prefix-set br3
+set / routing-policy policy own-prefixes statement 10 action policy-result accept
+set / routing-policy policy own-prefixes default-action policy-result reject
+set / routing-policy policy from-carrier-b default-action policy-result accept
+set / network-instance default protocols bgp admin-state enable
+set / network-instance default protocols bgp autonomous-system 65203
+set / network-instance default protocols bgp router-id 10.255.2.3
+set / network-instance default protocols bgp afi-safi ipv4-unicast admin-state enable
+set / network-instance default protocols bgp group carrier-b peer-as 64501
+set / network-instance default protocols bgp group carrier-b import-policy [ from-carrier-b ]
+set / network-instance default protocols bgp group carrier-b export-policy [ own-prefixes ]
+set / network-instance default protocols bgp neighbor 100.64.2.4 peer-group carrier-b
+set / network-instance default protocols bgp neighbor 100.64.2.4 description carrier-b

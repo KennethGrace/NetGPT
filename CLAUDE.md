@@ -82,6 +82,7 @@ python lab/game.py --judge J --judge-ollama URL ...   # the judge on an Ollama o
 - `lab/preview_page.py`: the page against a real inventory with a scripted model, for working on the page without one; `--engine` stands it on a `netgpt-engine`.
 - `lab/`: the containerlab lab (SR Linux spine, two leaves, a bridging switch, Linux hosts) and its inventory.
 - `lab/wan/`: the WAN lab: three sites (HQ, Ops, a branch) on 25G, 10G, and 1G links, routed by OSPF, with its own inventory.
+- `lab/enterprise/`: the enterprise lab: an HQ campus (two Junos cores as an EVPN multihoming pair, three SR Linux access switches on ESI-LAGs), an SR Linux EVPN-VXLAN datacenter, an internet edge of two c8000v on two ISPs, two Junos Evolved WAN routers, and three SR Linux branches on two carriers (the ISPs and carriers are FRR). Its inventory has the 16 devices NetGPT can read. `make_configs.py` writes every router's config from one table of links and addresses: change it there.
 - `.github/workflows/tests.yml`: the whole suite on every push to main and every pull request, against a fresh TimescaleDB.
 - The 2023 v0.3 app is at the tag `v0.3.6g`, kept for reference only. Never deploy it: its API accepts any bearer token.
 
@@ -219,6 +220,16 @@ The chat is tuned against small local models (gemma4 e4b on CPU, 26b on a GPU or
   - Realm roles go into access tokens (`realm_access.roles`, through the default `roles` scope), not ID tokens, so the page reads a person's roles from their access token. Every token also carries `default-roles-netgpt`, `offline_access`, and `uma_authorization`. A client's service account is a user, so its roles are a user's role mappings (`/clients/ID/service-account-user`).
   - Its sign-out (`end_session_endpoint`) with `id_token_hint` and a registered `post_logout_redirect_uri` asks nothing: it ends the session and sends the browser straight back. A client's `post.logout.redirect.uris` of `+` allows its redirect URIs.
   - Under rootless podman, requests reach it from 10.89.x.x, a private address, so its `sslRequired: external` allows plain HTTP from the host.
+- **The enterprise lab** (`lab/enterprise/`) is OSPF, iBGP route reflectors, eBGP to ISPs and carriers, NAT, EVPN multihoming at HQ, and an EVPN-VXLAN datacenter with an IP-VRF, on SR Linux, Junos, Junos Evolved, IOS-XE (outside the inventory), and FRR. All 20 paths of its ping matrix answer, and NetGPT reads every table each platform supports.
+  - **Its VMs need KVM:** vJunos-switch, vJunosEvolved, and c8000v are vrnetlab images built locally, so it runs on a lab VM with KVM, and NetGPT reaches its management network (172.20.22.0/24) by a route through that VM. Each VM's own management port is 10.0.0.15/24 behind QEMU's NAT, so the lab's links are in 10.254.0.0/16: Junos refused a config that gave a port 10.0.0.15 as well, and booted with its factory config.
+  - **vJunos-switch** (the cores, an EX9214) runs Junos as a VM inside a Linux VM, whose QEMU dies on the host CPU's performance counters: `QEMU_CPU: host,pmu=off`. Healthy about 10 minutes after deploy, its line card online a few minutes later. Its MTU is at most 9192. An ESI-LAG stays down until the EVPN session between the cores is up. Its counters refresh about every 2 seconds.
+  - **NX-OSv 7.0(3)I7(1) was the cores first, and was dropped:** it sends and takes LACP only at 00:01:02:03:04:05 (not the slow protocols address), hears no LLDP on port-channel members, learns no MAC addresses, and counts nothing (every counter 0). It is the only 9000v release here.
+  - **c8000v:** transparent management (`CLAB_MGMT_PASSTHROUGH`), since behind QEMU's NAT IOS-XE's autoinstall released the management address the startup config had set. Without a license its throughput is capped at 10 Mbit/s.
+  - **FRR's containers** get a default route out the management network from Docker, at distance 0, which beat the default a carrier learns in BGP and sent the branches' internet traffic out of the lab. Each deletes it (`exec`).
+  - **VXLAN adds 50 bytes:** at SR Linux's default IP MTU of 1500 on the fabric, pings passed and every TCP flow into the datacenter stalled on its first full segment. The fabric's subinterfaces are 9000.
+  - **containerlab's management network is one bridge that passes LLDP:** each SR Linux device heard 13 neighbors on `mgmt0`. LLDP is off on every management port.
+  - **An apostrophe in a `#` comment** of an SR Linux CLI startup config opens a quote that swallows the rest of the file.
+
 - **The web page reads its assets and inventory at startup.** Restart it after changing `static/` or `lab/inventory.yml`.
 - **The gremlin** (`lab/gremlin.py`) is the one thing here that writes to devices. It is a lab tool outside `src/`, and the model never reaches it.
   - It knows two labs (`gremlin.LABS`): the fabric, with static-route faults, and the WAN, with OSPF faults (a cost, an area, an MTU, a passive interface, a hello interval, a static route that beats OSPF, an area range, a stub area, and authentication) and a cable that loses packets. Fault names don't repeat across labs, so `gremlin.FAULTS` finds any of them; `--lab` picks the lab.
@@ -462,3 +473,7 @@ The chat is tuned against small local models (gemma4 e4b on CPU, 26b on a GPU or
   - `bgp_sessions` is Junos only so far, the OSPF tools SR Linux and NX-OS, and `ping` isn't on Junos or NX-OS yet.
   - A path and its return path are separate views.
   - A sweep from the NetGPT host can't tell "unreachable" from "empty".
+  - **What the enterprise lab found:**
+    - Junos counters are read one port at a time (about 9 s for a vJunos-switch's 13 ports) and stamped with one moment, so cable loss is unmeasurable on a cable with a Junos end: margins up to 120%, and loss events "up to 100% lost" where nothing was lost. Its 16 directions between SR Linux ports stayed within their margins (0.04 to 1.9%).
+    - `aggregate` is set only on NX-OS, so on Junos and SR Linux the layer 2 walk stops at a bundle: HQ's hosts are placed on the cores' ae11 to ae13, not the access switches' ports. A Junos `virtual-gateway-address` is a host behind `esi.N`, not the cores' own.
+    - The walks don't follow EVPN: a host behind another leaf's VTEP is placed twice, once on `vxlan-interface:...`, and a `bgp-evpn` route has no usable next hop. Nor do they cross VRFs: a core's path to the datacenter ends at the border, whose route is in `prod`, and layer 3 shows each core-to-border link from one end.

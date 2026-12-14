@@ -1,0 +1,67 @@
+# Inventory for the enterprise lab in enterprise.clab.yml.
+#
+# Passwords never go in this file. Each login reads its lab image's public default
+# password from a file outside the repository (chmod 600):
+#
+#   mkdir -p ~/.config/netgpt
+#   printf 'NokiaSrl1!' > ~/.config/netgpt/srlinux-lab.password
+#   printf 'admin@123' > ~/.config/netgpt/vjunos-lab.password
+#   chmod 600 ~/.config/netgpt/*.password
+#
+# The Junos cores and routers are reached over SSH, so their host keys are checked
+# against a file of their own. A deploy makes new keys; scan them again after one:
+#
+#   ssh-keyscan -t rsa,ecdsa,ed25519 172.20.22.11 172.20.22.12 172.20.22.31 172.20.22.32 \
+#     > ~/.config/netgpt/enterprise.known_hosts
+#
+# The edge routers (c8000v) aren't here: NetGPT has no IOS-XE driver yet. Nor are the
+# ISPs' and carriers' routers, which a company can't log in to.
+
+credentials:
+  srlinux-lab:
+    username: admin
+    password_file: ~/.config/netgpt/srlinux-lab.password
+  vjunos-lab:
+    username: admin
+    password_file: ~/.config/netgpt/vjunos-lab.password
+
+# containerlab signs each SR Linux node's API certificate with a per-lab CA. The map
+# lays a row of devices out in this order.
+devices:
+  - {name: hq-core1,   host: 172.20.22.11, platform: juniper_junos, credentials: vjunos-lab,  role: core,   known_hosts: ~/.config/netgpt/enterprise.known_hosts}
+  - {name: hq-core2,   host: 172.20.22.12, platform: juniper_junos, credentials: vjunos-lab,  role: core,   known_hosts: ~/.config/netgpt/enterprise.known_hosts}
+  - {name: hq-acc1,    host: 172.20.22.13, platform: nokia_srlinux, credentials: srlinux-lab, role: access, tls_ca: clab-enterprise/.tls/ca/ca.pem}
+  - {name: hq-acc2,    host: 172.20.22.14, platform: nokia_srlinux, credentials: srlinux-lab, role: access, tls_ca: clab-enterprise/.tls/ca/ca.pem}
+  - {name: hq-acc3,    host: 172.20.22.15, platform: nokia_srlinux, credentials: srlinux-lab, role: access, tls_ca: clab-enterprise/.tls/ca/ca.pem}
+  - {name: wan1,       host: 172.20.22.31, platform: juniper_junos, credentials: vjunos-lab,  role: wan,    known_hosts: ~/.config/netgpt/enterprise.known_hosts}
+  - {name: wan2,       host: 172.20.22.32, platform: juniper_junos, credentials: vjunos-lab,  role: wan,    known_hosts: ~/.config/netgpt/enterprise.known_hosts}
+  - {name: br1,        host: 172.20.22.51, platform: nokia_srlinux, credentials: srlinux-lab, role: branch, tls_ca: clab-enterprise/.tls/ca/ca.pem}
+  - {name: br2,        host: 172.20.22.52, platform: nokia_srlinux, credentials: srlinux-lab, role: branch, tls_ca: clab-enterprise/.tls/ca/ca.pem}
+  - {name: br3,        host: 172.20.22.53, platform: nokia_srlinux, credentials: srlinux-lab, role: branch, tls_ca: clab-enterprise/.tls/ca/ca.pem}
+  - {name: dc-border1, host: 172.20.22.45, platform: nokia_srlinux, credentials: srlinux-lab, role: border, tls_ca: clab-enterprise/.tls/ca/ca.pem}
+  - {name: dc-border2, host: 172.20.22.46, platform: nokia_srlinux, credentials: srlinux-lab, role: border, tls_ca: clab-enterprise/.tls/ca/ca.pem}
+  - {name: dc-spine1,  host: 172.20.22.41, platform: nokia_srlinux, credentials: srlinux-lab, role: spine,  tls_ca: clab-enterprise/.tls/ca/ca.pem}
+  - {name: dc-spine2,  host: 172.20.22.42, platform: nokia_srlinux, credentials: srlinux-lab, role: spine,  tls_ca: clab-enterprise/.tls/ca/ca.pem}
+  - {name: dc-leaf1,   host: 172.20.22.43, platform: nokia_srlinux, credentials: srlinux-lab, role: leaf,   tls_ca: clab-enterprise/.tls/ca/ca.pem}
+  - {name: dc-leaf2,   host: 172.20.22.44, platform: nokia_srlinux, credentials: srlinux-lab, role: leaf,   tls_ca: clab-enterprise/.tls/ca/ca.pem}
+
+# The networks ping_sweep may sweep. The NetGPT host reaches only the management
+# network; the rest are swept from a device (ping_sweep with device: br1), which
+# also fills the ARP and MAC tables the topology reads.
+sweep_networks:
+  - 172.20.22.0/24
+  - 10.254.0.0/24
+  - 10.254.1.0/24
+  - 10.254.2.0/24
+  - 10.10.110.0/24
+  - 10.10.120.0/24
+  - 10.50.10.0/24
+  - 10.50.20.0/24
+  - 10.21.10.0/24
+  - 10.22.10.0/24
+  - 10.23.10.0/24
+  - 10.255.0.0/24
+  - 10.255.1.0/24
+  - 10.255.2.0/24
+  - 100.64.1.0/24
+  - 100.64.2.0/24

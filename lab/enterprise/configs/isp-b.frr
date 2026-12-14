@@ -1,0 +1,41 @@
+frr version 10.4.1
+frr defaults traditional
+hostname isp-b
+service integrated-vtysh-config
+!
+interface eth1
+ description customer edge2
+ ip address 203.0.113.0/31
+exit
+!
+interface eth2
+ description isp-a
+ ip address 198.51.100.255/31
+exit
+!
+interface eth3
+ description servers
+ ip address 203.0.113.129/26
+exit
+!
+ip route 203.0.113.0/24 Null0
+!
+router bgp 64497
+ bgp router-id 203.0.113.129
+ no bgp ebgp-requires-policy
+ neighbor 203.0.113.1 remote-as 65000
+ neighbor 203.0.113.1 description customer
+ neighbor 198.51.100.254 remote-as 64496
+ neighbor 198.51.100.254 description isp-a
+ !
+ address-family ipv4 unicast
+  network 203.0.113.0/24
+  neighbor 203.0.113.1 default-originate
+  neighbor 203.0.113.1 prefix-list CUSTOMER in
+  neighbor 203.0.113.1 prefix-list DEFAULT-ONLY out
+ exit-address-family
+exit
+!
+ip prefix-list CUSTOMER seq 5 permit 192.0.2.0/24 le 25
+ip prefix-list DEFAULT-ONLY seq 5 permit 0.0.0.0/0
+!

@@ -1,0 +1,52 @@
+# hq-acc2: HQ access switch, one LACP bundle across both cores. Written by ../make_configs.py: change it there.
+set / system lldp admin-state enable
+set / system lldp interface mgmt0 admin-state disable
+set / interface ethernet-1/49 description "to hq-core1"
+set / interface ethernet-1/49 admin-state enable
+set / interface ethernet-1/49 ethernet aggregate-id lag1
+set / interface ethernet-1/50 description "to hq-core2"
+set / interface ethernet-1/50 admin-state enable
+set / interface ethernet-1/50 ethernet aggregate-id lag1
+set / interface lag1 description "uplink to the cores"
+set / interface lag1 admin-state enable
+set / interface lag1 vlan-tagging true
+set / interface lag1 lag lag-type lacp
+set / interface lag1 lag member-speed 100G
+set / interface lag1 lag lacp interval FAST
+set / interface lag1 lag lacp lacp-mode ACTIVE
+set / interface lag1 subinterface 110 type bridged
+set / interface lag1 subinterface 110 admin-state enable
+set / interface lag1 subinterface 110 vlan encap single-tagged vlan-id 110
+set / interface lag1 subinterface 120 type bridged
+set / interface lag1 subinterface 120 admin-state enable
+set / interface lag1 subinterface 120 vlan encap single-tagged vlan-id 120
+set / interface ethernet-1/1 description "hq-user2"
+set / interface ethernet-1/1 admin-state enable
+set / interface ethernet-1/1 subinterface 0 type bridged
+set / interface ethernet-1/1 subinterface 0 admin-state enable
+set / interface ethernet-1/2 description "user port"
+set / interface ethernet-1/2 admin-state enable
+set / interface ethernet-1/2 subinterface 0 type bridged
+set / interface ethernet-1/2 subinterface 0 admin-state enable
+set / interface ethernet-1/11 description "phone port"
+set / interface ethernet-1/11 admin-state enable
+set / interface ethernet-1/11 subinterface 0 type bridged
+set / interface ethernet-1/11 subinterface 0 admin-state enable
+set / interface ethernet-1/12 description "phone port"
+set / interface ethernet-1/12 admin-state enable
+set / interface ethernet-1/12 subinterface 0 type bridged
+set / interface ethernet-1/12 subinterface 0 admin-state enable
+set / network-instance vlan110 type mac-vrf
+set / network-instance vlan110 admin-state enable
+set / network-instance vlan110 description "users"
+set / network-instance vlan110 interface lag1.110
+set / network-instance vlan110 interface ethernet-1/1.0
+set / network-instance vlan110 interface ethernet-1/2.0
+set / network-instance vlan110 bridge-table mac-learning aging age-time 14400
+set / network-instance vlan120 type mac-vrf
+set / network-instance vlan120 admin-state enable
+set / network-instance vlan120 description "voice"
+set / network-instance vlan120 interface lag1.120
+set / network-instance vlan120 interface ethernet-1/11.0
+set / network-instance vlan120 interface ethernet-1/12.0
+set / network-instance vlan120 bridge-table mac-learning aging age-time 14400

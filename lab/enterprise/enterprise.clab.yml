@@ -1,0 +1,496 @@
+# NetGPT enterprise lab: a headquarters campus with its own datacenter, an internet
+# edge on two ISPs, and three branches on two MPLS carriers. Several vendors and
+# protocols, as an enterprise network has them.
+#
+#              inet-srv1 ── isp-a ─────────── isp-b ── inet-srv2        the internet (FRR)
+#                             │                 │
+#                           edge1             edge2                      internet edge (Cisco c8000v)
+#                             │  ╲           ╱  │                        eBGP to the ISPs, NAT
+#                             │    ╲       ╱    │
+#    hq-acc1 ═╗           hq-core1 ═══ EVPN ══ hq-core2                  campus core (Juniper vJunos-switch)
+#    hq-acc2 ═╬═ ESI-LAG ═   │  ╲ ╲         ╱ ╱  │                        OSPF area 0, EVPN, iBGP route reflectors
+#    hq-acc3 ═╝              │    ╲ ╲     ╱ ╱    │
+#   (SR Linux)               │     wan1   wan2   │                        WAN routers (Junos Evolved)
+#                            │      │       │    │
+#                  dc-border1, dc-border2   │    │                        datacenter (SR Linux)
+#                     ╱    ╲ ╱    ╲      carrier-a   carrier-b            MPLS carriers (FRR)
+#              dc-spine1   dc-spine2      ╱   ╲      ╱    ╲
+#                     ╲    ╱ ╲    ╱     br2    br1         br3            branches (SR Linux)
+#                  dc-leaf1 ══ dc-leaf2
+#                       ESI-LAG
+#
+# Sites and what runs where:
+#   - HQ campus. Two Junos cores (vJunos-switch, an EX9214) as an EVPN multihoming
+#     pair, with three SR Linux access switches, each on one LACP bundle across both
+#     cores (an all-active ESI-LAG at the cores). Users on VLAN 110 and phones on VLAN
+#     120, bridged between the cores over VXLAN; both cores route both, behind one
+#     virtual gateway address (.1). OSPF area 0 joins the cores, the edge routers, and
+#     the WAN routers by their loopbacks; iBGP in AS 65000 runs over it, with the cores
+#     as route reflectors and every other HQ router a client.
+#   - The datacenter, behind the cores. An SR Linux EVPN-VXLAN fabric: two spines, two
+#     server leaves, and two border leaves. eBGP underlay (spines AS 65100, each leaf
+#     its own AS), iBGP EVPN overlay in AS 65500 with the spines as route reflectors.
+#     One IP-VRF, prod, with VLAN 10 (app) and VLAN 20 (db), routed at every leaf with
+#     an anycast gateway (symmetric IRB, L3 VNI 11000). dc-app1 is on an all-active
+#     ESI-LAG across both server leaves. The border leaves run eBGP in prod with both
+#     cores, so the campus reaches the servers and the servers reach everything else.
+#   - The internet edge. edge1 on ISP-A (AS 64496) and edge2 on ISP-B (AS 64497), each
+#     taking a default route and announcing the company's 192.0.2.0/24, with a /25
+#     each so the way back comes to the router that made the NAT. ISP-A's default is
+#     preferred (local preference 200). Inside addresses leave through PAT to
+#     192.0.2.1 (edge1) or 192.0.2.129 (edge2). The ISPs peer with each other, and
+#     each has a server on the internet.
+#   - The WAN. Two carriers' MPLS VPNs, seen from the company as eBGP to the carrier's
+#     PE (carrier-a AS 64500 to wan1, carrier-b AS 64501 to wan2). br1 is on both,
+#     br2 only on carrier A, br3 only on carrier B. Carrier A is preferred for traffic
+#     between HQ and br1 (local preference 200 both ways). br2 and br3 reach each
+#     other through HQ. br1 announces only its own prefixes to each carrier, so it
+#     never carries one carrier's traffic to the other. The branches reach the
+#     internet through HQ, by the default route the WAN routers announce.
+#
+# The c8000vs and the FRR routers aren't in NetGPT's inventory: NetGPT has no IOS-XE
+# driver yet, and an enterprise can't log in to its ISPs' and carriers' routers.
+# NetGPT sees them as LLDP neighbors and BGP peers.
+#
+# Addresses:
+#   loopbacks         10.255.0.1 hq-core1, .2 hq-core2, .11 edge1, .12 edge2, .21 wan1, .22 wan2
+#                     10.255.1.1 dc-spine1, .2 dc-spine2, .11 dc-leaf1, .12 dc-leaf2,
+#                                .21 dc-border1, .22 dc-border2 (also the VTEPs)
+#                     10.255.2.1 br1, .2 br2, .3 br3
+#   HQ /31s           10.254.0.0 core1–core2, .2 core1–edge1, .4 core1–edge2, .6 core2–edge1,
+#                     .8 core2–edge2, .10 core1–wan1, .12 core1–wan2, .14 core2–wan1, .16 core2–wan2
+#   fabric /31s       10.254.1.0 spine1–leaf1, .2 spine1–leaf2, .4 spine1–border1, .6 spine1–border2,
+#                     .8 spine2–leaf1, .10 spine2–leaf2, .12 spine2–border1, .14 spine2–border2
+#   DC to HQ /31s     10.254.2.0 core1–border1, .2 core2–border1, .4 core1–border2, .6 core2–border2
+#   HQ VLANs          10.10.110.0/24 users, 10.10.120.0/24 voice (gateway .1, core1 .2, core2 .3)
+#   DC VLANs (prod)   10.50.10.0/24 app, 10.50.20.0/24 db (anycast gateway .1)
+#   branch LANs       10.21.10.0/24 br1, 10.22.10.0/24 br2, 10.23.10.0/24 br3
+#   carrier links     100.64.1.0/24 carrier A, 100.64.2.0/24 carrier B (the carriers' addresses)
+#   internet          192.0.2.0/24 the company's, 198.51.100.0/24 ISP-A's, 203.0.113.0/24 ISP-B's
+#
+# The hosts keep traffic flowing (../traffic.sh, 1 to 9 Mbit/s a flow): HQ's and the
+# branches' users to the datacenter's servers, and one HQ user and one branch user to
+# a server on the internet.
+#
+# The vrnetlab images are built locally (github.com/srl-labs/vrnetlab), and the VMs
+# need KVM. What they taught:
+#   - Each VM's management port is 10.0.0.15/24 behind QEMU's NAT (unless transparent
+#     management is on), so the lab's links are in 10.254.0.0/16: Junos refused a
+#     config that gave et-0/0/1 10.0.0.15/31 as well, and booted with its factory
+#     config instead.
+#   - vJunos-switch runs Junos as a VM inside its own Linux VM, and that inner QEMU
+#     dies on the host CPU's performance counters, so the cores take QEMU_CPU
+#     host,pmu=off.
+#   - The c8000vs use transparent management (CLAB_MGMT_PASSTHROUGH): GigabitEthernet1
+#     takes the container's address. Behind QEMU's NAT instead, IOS-XE's autoinstall
+#     released its DHCP lease on the management address after the startup config set
+#     the same address statically, and took that with it, so SSH never answered.
+# The VMs start a little apart (startup-delay), so they don't all boot at once.
+#
+#   containerlab deploy -t lab/enterprise/enterprise.clab.yml
+#   containerlab destroy -t lab/enterprise/enterprise.clab.yml
+name: enterprise
+
+mgmt:
+  network: netgpt-ent-mgmt
+  ipv4-subnet: 172.20.22.0/24
+
+topology:
+  kinds:
+    nokia_srlinux:
+      image: ghcr.io/nokia/srlinux:25.10.5
+      type: ixr-d2l
+    juniper_vjunosswitch:
+      image: vrnetlab/juniper_vjunos-switch:23.2R1.14
+      env:
+        QEMU_CPU: host,pmu=off
+    cisco_c8000v:
+      image: vrnetlab/cisco_c8000v:17.07.01a
+    juniper_vjunosevolved:
+      image: vrnetlab/juniper_vjunosevolved:26.2R1.7-EVO
+    linux:
+      image: ghcr.io/srl-labs/network-multitool:latest
+
+  nodes:
+    # HQ campus.
+    hq-core1:
+      kind: juniper_vjunosswitch
+      mgmt-ipv4: 172.20.22.11
+      startup-config: configs/hq-core1.conf
+    hq-core2:
+      kind: juniper_vjunosswitch
+      mgmt-ipv4: 172.20.22.12
+      startup-delay: 20
+      startup-config: configs/hq-core2.conf
+    hq-acc1:
+      kind: nokia_srlinux
+      mgmt-ipv4: 172.20.22.13
+      startup-config: configs/hq-acc1.cli
+    hq-acc2:
+      kind: nokia_srlinux
+      mgmt-ipv4: 172.20.22.14
+      startup-config: configs/hq-acc2.cli
+    hq-acc3:
+      kind: nokia_srlinux
+      mgmt-ipv4: 172.20.22.15
+      startup-config: configs/hq-acc3.cli
+
+    # Internet edge.
+    edge1:
+      kind: cisco_c8000v
+      mgmt-ipv4: 172.20.22.21
+      startup-delay: 40
+      env:
+        CLAB_MGMT_PASSTHROUGH: "true"
+      startup-config: configs/edge1.cfg
+    edge2:
+      kind: cisco_c8000v
+      mgmt-ipv4: 172.20.22.22
+      startup-delay: 60
+      env:
+        CLAB_MGMT_PASSTHROUGH: "true"
+      startup-config: configs/edge2.cfg
+
+    # WAN routers.
+    wan1:
+      kind: juniper_vjunosevolved
+      mgmt-ipv4: 172.20.22.31
+      startup-delay: 80
+      startup-config: configs/wan1.conf
+    wan2:
+      kind: juniper_vjunosevolved
+      mgmt-ipv4: 172.20.22.32
+      startup-delay: 100
+      startup-config: configs/wan2.conf
+
+    # Datacenter.
+    dc-spine1:
+      kind: nokia_srlinux
+      type: ixr-d3l
+      mgmt-ipv4: 172.20.22.41
+      startup-config: configs/dc-spine1.cli
+    dc-spine2:
+      kind: nokia_srlinux
+      type: ixr-d3l
+      mgmt-ipv4: 172.20.22.42
+      startup-config: configs/dc-spine2.cli
+    dc-leaf1:
+      kind: nokia_srlinux
+      mgmt-ipv4: 172.20.22.43
+      startup-config: configs/dc-leaf1.cli
+    dc-leaf2:
+      kind: nokia_srlinux
+      mgmt-ipv4: 172.20.22.44
+      startup-config: configs/dc-leaf2.cli
+    dc-border1:
+      kind: nokia_srlinux
+      mgmt-ipv4: 172.20.22.45
+      startup-config: configs/dc-border1.cli
+    dc-border2:
+      kind: nokia_srlinux
+      mgmt-ipv4: 172.20.22.46
+      startup-config: configs/dc-border2.cli
+
+    # Branches.
+    br1:
+      kind: nokia_srlinux
+      mgmt-ipv4: 172.20.22.51
+      startup-config: configs/br1.cli
+    br2:
+      kind: nokia_srlinux
+      mgmt-ipv4: 172.20.22.52
+      startup-config: configs/br2.cli
+    br3:
+      kind: nokia_srlinux
+      mgmt-ipv4: 172.20.22.53
+      startup-config: configs/br3.cli
+
+    # Outside the company: two ISPs and two carriers, on FRR. Each drops the default route
+    # Docker gives it out the management network: the kernel's route has distance 0, so it
+    # beat the default a carrier learns in BGP and sent the branches' internet traffic out
+    # of the lab.
+    isp-a:
+      kind: linux
+      image: quay.io/frrouting/frr:10.4.1
+      mgmt-ipv4: 172.20.22.61
+      binds:
+        - configs/frr-daemons:/etc/frr/daemons
+        - configs/isp-a.frr:/etc/frr/frr.conf
+      sysctls:
+        net.ipv4.ip_forward: 1
+      exec:
+        - ip route del default
+    isp-b:
+      kind: linux
+      image: quay.io/frrouting/frr:10.4.1
+      mgmt-ipv4: 172.20.22.62
+      binds:
+        - configs/frr-daemons:/etc/frr/daemons
+        - configs/isp-b.frr:/etc/frr/frr.conf
+      sysctls:
+        net.ipv4.ip_forward: 1
+      exec:
+        - ip route del default
+    carrier-a:
+      kind: linux
+      image: quay.io/frrouting/frr:10.4.1
+      mgmt-ipv4: 172.20.22.63
+      binds:
+        - configs/frr-daemons:/etc/frr/daemons
+        - configs/carrier-a.frr:/etc/frr/frr.conf
+      sysctls:
+        net.ipv4.ip_forward: 1
+      exec:
+        - ip route del default
+    carrier-b:
+      kind: linux
+      image: quay.io/frrouting/frr:10.4.1
+      mgmt-ipv4: 172.20.22.64
+      binds:
+        - configs/frr-daemons:/etc/frr/daemons
+        - configs/carrier-b.frr:/etc/frr/frr.conf
+      sysctls:
+        net.ipv4.ip_forward: 1
+      exec:
+        - ip route del default
+
+    # Hosts. Each routes the company's networks and the internet's two servers'
+    # networks through its gateway, and keeps the management network's default route.
+    hq-user1:
+      kind: linux
+      mgmt-ipv4: 172.20.22.101
+      binds:
+        - ../traffic.sh:/traffic.sh:ro
+      exec:
+        - ip link set dev eth1 mtu 1500
+        - ip addr add 10.10.110.11/24 dev eth1
+        - ip route add 10.0.0.0/8 via 10.10.110.1
+        - ip route add 100.64.0.0/10 via 10.10.110.1
+        - ip route add 198.51.100.0/24 via 10.10.110.1
+        - ip route add 203.0.113.0/24 via 10.10.110.1
+        - sh -c "nohup sh /traffic.sh 10.50.10.11 5201 1 > /dev/null 2>&1 &"
+    hq-phone1:
+      kind: linux
+      mgmt-ipv4: 172.20.22.102
+      exec:
+        - ip link set dev eth1 mtu 1500
+        - ip addr add 10.10.120.11/24 dev eth1
+        - ip route add 10.0.0.0/8 via 10.10.120.1
+        - ip route add 100.64.0.0/10 via 10.10.120.1
+        - ip route add 198.51.100.0/24 via 10.10.120.1
+        - ip route add 203.0.113.0/24 via 10.10.120.1
+    hq-user2:
+      kind: linux
+      mgmt-ipv4: 172.20.22.103
+      binds:
+        - ../traffic.sh:/traffic.sh:ro
+      exec:
+        - ip link set dev eth1 mtu 1500
+        - ip addr add 10.10.110.12/24 dev eth1
+        - ip route add 10.0.0.0/8 via 10.10.110.1
+        - ip route add 100.64.0.0/10 via 10.10.110.1
+        - ip route add 198.51.100.0/24 via 10.10.110.1
+        - ip route add 203.0.113.0/24 via 10.10.110.1
+        - sh -c "nohup sh /traffic.sh 10.50.20.11 5201 1 > /dev/null 2>&1 &"
+    hq-user3:
+      kind: linux
+      mgmt-ipv4: 172.20.22.104
+      binds:
+        - ../traffic.sh:/traffic.sh:ro
+      exec:
+        - ip link set dev eth1 mtu 1500
+        - ip addr add 10.10.110.13/24 dev eth1
+        - ip route add 10.0.0.0/8 via 10.10.110.1
+        - ip route add 100.64.0.0/10 via 10.10.110.1
+        - ip route add 198.51.100.0/24 via 10.10.110.1
+        - ip route add 203.0.113.0/24 via 10.10.110.1
+        - sh -c "nohup sh /traffic.sh 10.50.10.12 5201 1 > /dev/null 2>&1 &"
+        - sh -c "nohup sh /traffic.sh 198.51.100.140 5201 1 > /dev/null 2>&1 &"
+    hq-phone2:
+      kind: linux
+      mgmt-ipv4: 172.20.22.105
+      exec:
+        - ip link set dev eth1 mtu 1500
+        - ip addr add 10.10.120.12/24 dev eth1
+        - ip route add 10.0.0.0/8 via 10.10.120.1
+        - ip route add 100.64.0.0/10 via 10.10.120.1
+        - ip route add 198.51.100.0/24 via 10.10.120.1
+        - ip route add 203.0.113.0/24 via 10.10.120.1
+
+    # dc-app1 bonds its two ports with LACP, one to each server leaf.
+    dc-app1:
+      kind: linux
+      mgmt-ipv4: 172.20.22.111
+      binds:
+        - ../listen.sh:/listen.sh:ro
+      exec:
+        - ip link add bond0 type bond mode 802.3ad lacp_rate fast miimon 100
+        - ip link set dev eth1 down
+        - ip link set dev eth2 down
+        - ip link set dev eth1 master bond0
+        - ip link set dev eth2 master bond0
+        - ip link set dev bond0 mtu 1500
+        - ip link set dev eth1 up
+        - ip link set dev eth2 up
+        - ip link set dev bond0 up
+        - ip addr add 10.50.10.11/24 dev bond0
+        - ip route add 10.0.0.0/8 via 10.50.10.1
+        - ip route add 100.64.0.0/10 via 10.50.10.1
+        - ip route add 198.51.100.0/24 via 10.50.10.1
+        - ip route add 203.0.113.0/24 via 10.50.10.1
+        - sh -c "nohup sh /listen.sh 5201 > /dev/null 2>&1 &"
+        - sh -c "nohup sh /listen.sh 5202 > /dev/null 2>&1 &"
+    dc-app2:
+      kind: linux
+      mgmt-ipv4: 172.20.22.112
+      binds:
+        - ../listen.sh:/listen.sh:ro
+      exec:
+        - ip link set dev eth1 mtu 1500
+        - ip addr add 10.50.10.12/24 dev eth1
+        - ip route add 10.0.0.0/8 via 10.50.10.1
+        - ip route add 100.64.0.0/10 via 10.50.10.1
+        - ip route add 198.51.100.0/24 via 10.50.10.1
+        - ip route add 203.0.113.0/24 via 10.50.10.1
+        - sh -c "nohup sh /listen.sh 5201 > /dev/null 2>&1 &"
+        - sh -c "nohup sh /listen.sh 5202 > /dev/null 2>&1 &"
+    dc-db1:
+      kind: linux
+      mgmt-ipv4: 172.20.22.113
+      binds:
+        - ../listen.sh:/listen.sh:ro
+      exec:
+        - ip link set dev eth1 mtu 1500
+        - ip addr add 10.50.20.11/24 dev eth1
+        - ip route add 10.0.0.0/8 via 10.50.20.1
+        - ip route add 100.64.0.0/10 via 10.50.20.1
+        - ip route add 198.51.100.0/24 via 10.50.20.1
+        - ip route add 203.0.113.0/24 via 10.50.20.1
+        - sh -c "nohup sh /listen.sh 5201 > /dev/null 2>&1 &"
+        - sh -c "nohup sh /listen.sh 5202 > /dev/null 2>&1 &"
+
+    br1-user1:
+      kind: linux
+      mgmt-ipv4: 172.20.22.121
+      binds:
+        - ../traffic.sh:/traffic.sh:ro
+      exec:
+        - ip link set dev eth1 mtu 1500
+        - ip addr add 10.21.10.11/24 dev eth1
+        - ip route add 10.0.0.0/8 via 10.21.10.1
+        - ip route add 100.64.0.0/10 via 10.21.10.1
+        - ip route add 198.51.100.0/24 via 10.21.10.1
+        - ip route add 203.0.113.0/24 via 10.21.10.1
+        - sh -c "nohup sh /traffic.sh 10.50.10.11 5202 1 > /dev/null 2>&1 &"
+        - sh -c "nohup sh /traffic.sh 203.0.113.140 5201 1 > /dev/null 2>&1 &"
+    br2-user1:
+      kind: linux
+      mgmt-ipv4: 172.20.22.122
+      binds:
+        - ../traffic.sh:/traffic.sh:ro
+      exec:
+        - ip link set dev eth1 mtu 1500
+        - ip addr add 10.22.10.11/24 dev eth1
+        - ip route add 10.0.0.0/8 via 10.22.10.1
+        - ip route add 100.64.0.0/10 via 10.22.10.1
+        - ip route add 198.51.100.0/24 via 10.22.10.1
+        - ip route add 203.0.113.0/24 via 10.22.10.1
+        - sh -c "nohup sh /traffic.sh 10.50.20.11 5202 1 > /dev/null 2>&1 &"
+    br3-user1:
+      kind: linux
+      mgmt-ipv4: 172.20.22.123
+      binds:
+        - ../traffic.sh:/traffic.sh:ro
+      exec:
+        - ip link set dev eth1 mtu 1500
+        - ip addr add 10.23.10.11/24 dev eth1
+        - ip route add 10.0.0.0/8 via 10.23.10.1
+        - ip route add 100.64.0.0/10 via 10.23.10.1
+        - ip route add 198.51.100.0/24 via 10.23.10.1
+        - ip route add 203.0.113.0/24 via 10.23.10.1
+        - sh -c "nohup sh /traffic.sh 10.50.10.12 5202 1 > /dev/null 2>&1 &"
+
+    inet-srv1:
+      kind: linux
+      mgmt-ipv4: 172.20.22.131
+      binds:
+        - ../listen.sh:/listen.sh:ro
+      exec:
+        - ip link set dev eth1 mtu 1500
+        - ip addr add 198.51.100.140/26 dev eth1
+        - ip route add 192.0.2.0/24 via 198.51.100.129
+        - ip route add 203.0.113.0/24 via 198.51.100.129
+        - sh -c "nohup sh /listen.sh 5201 > /dev/null 2>&1 &"
+    inet-srv2:
+      kind: linux
+      mgmt-ipv4: 172.20.22.132
+      binds:
+        - ../listen.sh:/listen.sh:ro
+      exec:
+        - ip link set dev eth1 mtu 1500
+        - ip addr add 203.0.113.140/26 dev eth1
+        - ip route add 192.0.2.0/24 via 203.0.113.129
+        - ip route add 198.51.100.0/24 via 203.0.113.129
+        - sh -c "nohup sh /listen.sh 5201 > /dev/null 2>&1 &"
+
+  links:
+    # The cores' ports are ge-0/0/0 on eth1 onwards. A routed link between them (ge-0/0/0),
+    # which carries their VXLAN.
+    - endpoints: ["hq-core1:eth1", "hq-core2:eth1"]
+    # The cores (ge-0/0/1-2) to the edge routers (GigabitEthernet2-3), and the cores
+    # (ge-0/0/3-4) to the WAN routers (et-0/0/0-1).
+    - endpoints: ["hq-core1:eth2", "edge1:eth1"]
+    - endpoints: ["hq-core1:eth3", "edge2:eth1"]
+    - endpoints: ["hq-core2:eth2", "edge1:eth2"]
+    - endpoints: ["hq-core2:eth3", "edge2:eth2"]
+    - endpoints: ["hq-core1:eth4", "wan1:eth1"]
+    - endpoints: ["hq-core1:eth5", "wan2:eth1"]
+    - endpoints: ["hq-core2:eth4", "wan1:eth2"]
+    - endpoints: ["hq-core2:eth5", "wan2:eth2"]
+    # The cores (ge-0/0/5-6) to the datacenter's border leaves.
+    - endpoints: ["hq-core1:eth6", "dc-border1:e1-1"]
+    - endpoints: ["hq-core2:eth6", "dc-border1:e1-2"]
+    - endpoints: ["hq-core1:eth7", "dc-border2:e1-1"]
+    - endpoints: ["hq-core2:eth7", "dc-border2:e1-2"]
+    # The access switches, each on an ESI-LAG across both cores (ge-0/0/7-9, in ae11-13).
+    - endpoints: ["hq-core1:eth8", "hq-acc1:e1-49"]
+    - endpoints: ["hq-core2:eth8", "hq-acc1:e1-50"]
+    - endpoints: ["hq-core1:eth9", "hq-acc2:e1-49"]
+    - endpoints: ["hq-core2:eth9", "hq-acc2:e1-50"]
+    - endpoints: ["hq-core1:eth10", "hq-acc3:e1-49"]
+    - endpoints: ["hq-core2:eth10", "hq-acc3:e1-50"]
+    # The internet (edge GigabitEthernet4).
+    - endpoints: ["edge1:eth3", "isp-a:eth1"]
+    - endpoints: ["edge2:eth3", "isp-b:eth1"]
+    - endpoints: ["isp-a:eth2", "isp-b:eth2"]
+    - endpoints: ["isp-a:eth3", "inet-srv1:eth1"]
+    - endpoints: ["isp-b:eth3", "inet-srv2:eth1"]
+    # The carriers (WAN routers' et-0/0/2).
+    - endpoints: ["wan1:eth3", "carrier-a:eth1"]
+    - endpoints: ["wan2:eth3", "carrier-b:eth1"]
+    - endpoints: ["br1:e1-1", "carrier-a:eth2"]
+    - endpoints: ["br1:e1-2", "carrier-b:eth2"]
+    - endpoints: ["br2:e1-1", "carrier-a:eth3"]
+    - endpoints: ["br3:e1-1", "carrier-b:eth3"]
+    # The datacenter fabric: each leaf's 100G uplinks to both spines.
+    - endpoints: ["dc-spine1:e1-1", "dc-leaf1:e1-49"]
+    - endpoints: ["dc-spine1:e1-2", "dc-leaf2:e1-49"]
+    - endpoints: ["dc-spine1:e1-3", "dc-border1:e1-49"]
+    - endpoints: ["dc-spine1:e1-4", "dc-border2:e1-49"]
+    - endpoints: ["dc-spine2:e1-1", "dc-leaf1:e1-50"]
+    - endpoints: ["dc-spine2:e1-2", "dc-leaf2:e1-50"]
+    - endpoints: ["dc-spine2:e1-3", "dc-border1:e1-50"]
+    - endpoints: ["dc-spine2:e1-4", "dc-border2:e1-50"]
+    # The LANs.
+    - endpoints: ["hq-user1:eth1", "hq-acc1:e1-1"]
+    - endpoints: ["hq-phone1:eth1", "hq-acc1:e1-11"]
+    - endpoints: ["hq-user2:eth1", "hq-acc2:e1-1"]
+    - endpoints: ["hq-user3:eth1", "hq-acc3:e1-1"]
+    - endpoints: ["hq-phone2:eth1", "hq-acc3:e1-11"]
+    - endpoints: ["dc-app1:eth1", "dc-leaf1:e1-1"]
+    - endpoints: ["dc-app1:eth2", "dc-leaf2:e1-1"]
+    - endpoints: ["dc-app2:eth1", "dc-leaf2:e1-2"]
+    - endpoints: ["dc-db1:eth1", "dc-leaf1:e1-2"]
+    - endpoints: ["br1-user1:eth1", "br1:e1-10"]
+    - endpoints: ["br2-user1:eth1", "br2:e1-10"]
+    - endpoints: ["br3-user1:eth1", "br3:e1-10"]

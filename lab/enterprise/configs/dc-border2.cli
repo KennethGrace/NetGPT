@@ -1,0 +1,92 @@
+# dc-border2: datacenter border leaf, eBGP in prod to the HQ cores. Written by ../make_configs.py: change it there.
+set / system lldp admin-state enable
+set / system lldp interface mgmt0 admin-state disable
+set / interface ethernet-1/49 description "to dc-spine1"
+set / interface ethernet-1/49 admin-state enable
+set / interface ethernet-1/49 subinterface 0 ipv4 admin-state enable
+set / interface ethernet-1/49 subinterface 0 ipv4 address 10.254.1.7/31
+set / interface ethernet-1/49 subinterface 0 ip-mtu 9000
+set / interface ethernet-1/50 description "to dc-spine2"
+set / interface ethernet-1/50 admin-state enable
+set / interface ethernet-1/50 subinterface 0 ipv4 admin-state enable
+set / interface ethernet-1/50 subinterface 0 ipv4 address 10.254.1.15/31
+set / interface ethernet-1/50 subinterface 0 ip-mtu 9000
+set / interface system0 admin-state enable
+set / interface system0 subinterface 0 ipv4 admin-state enable
+set / interface system0 subinterface 0 ipv4 address 10.255.1.22/32
+set / network-instance default type default
+set / network-instance default router-id 10.255.1.22
+set / network-instance default interface ethernet-1/49.0
+set / network-instance default interface ethernet-1/50.0
+set / network-instance default interface system0.0
+set / routing-policy prefix-set loopbacks prefix 10.255.1.0/24 mask-length-range 32..32
+set / routing-policy policy underlay statement 10 match prefix prefix-set loopbacks
+set / routing-policy policy underlay statement 10 action policy-result accept
+set / routing-policy policy underlay default-action policy-result reject
+set / network-instance default protocols bgp admin-state enable
+set / network-instance default protocols bgp autonomous-system 65104
+set / network-instance default protocols bgp router-id 10.255.1.22
+set / network-instance default protocols bgp afi-safi ipv4-unicast admin-state enable
+set / network-instance default protocols bgp afi-safi ipv4-unicast multipath ebgp maximum-paths 4
+set / network-instance default protocols bgp group underlay import-policy [ underlay ]
+set / network-instance default protocols bgp group underlay export-policy [ underlay ]
+set / network-instance default protocols bgp group overlay peer-as 65500
+set / network-instance default protocols bgp group overlay local-as as-number 65500
+set / network-instance default protocols bgp group overlay afi-safi evpn admin-state enable
+set / network-instance default protocols bgp group overlay afi-safi ipv4-unicast admin-state disable
+set / network-instance default protocols bgp group overlay transport local-address 10.255.1.22
+set / network-instance default protocols bgp neighbor 10.254.1.6 peer-group underlay
+set / network-instance default protocols bgp neighbor 10.254.1.6 peer-as 65100
+set / network-instance default protocols bgp neighbor 10.254.1.6 description dc-spine1
+set / network-instance default protocols bgp neighbor 10.254.1.14 peer-group underlay
+set / network-instance default protocols bgp neighbor 10.254.1.14 peer-as 65100
+set / network-instance default protocols bgp neighbor 10.254.1.14 description dc-spine2
+set / network-instance default protocols bgp neighbor 10.255.1.1 peer-group overlay
+set / network-instance default protocols bgp neighbor 10.255.1.1 description dc-spine1
+set / network-instance default protocols bgp neighbor 10.255.1.2 peer-group overlay
+set / network-instance default protocols bgp neighbor 10.255.1.2 description dc-spine2
+set / interface ethernet-1/1 description "to hq-core1"
+set / interface ethernet-1/1 admin-state enable
+set / interface ethernet-1/1 subinterface 0 ipv4 admin-state enable
+set / interface ethernet-1/1 subinterface 0 ipv4 address 10.254.2.5/31
+set / interface ethernet-1/2 description "to hq-core2"
+set / interface ethernet-1/2 admin-state enable
+set / interface ethernet-1/2 subinterface 0 ipv4 admin-state enable
+set / interface ethernet-1/2 subinterface 0 ipv4 address 10.254.2.7/31
+set / tunnel-interface vxlan1 vxlan-interface 1000 type routed
+set / tunnel-interface vxlan1 vxlan-interface 1000 ingress vni 11000
+set / tunnel-interface vxlan1 vxlan-interface 1000 egress source-ip use-system-ipv4-address
+set / network-instance prod type ip-vrf
+set / network-instance prod admin-state enable
+set / network-instance prod description "production tenant"
+set / network-instance prod interface ethernet-1/1.0
+set / network-instance prod interface ethernet-1/2.0
+set / network-instance prod vxlan-interface vxlan1.1000
+set / network-instance prod protocols bgp-evpn bgp-instance 1 admin-state enable
+set / network-instance prod protocols bgp-evpn bgp-instance 1 vxlan-interface vxlan1.1000
+set / network-instance prod protocols bgp-evpn bgp-instance 1 evi 1000
+set / network-instance prod protocols bgp-evpn bgp-instance 1 ecmp 4
+set / network-instance prod protocols bgp-vpn bgp-instance 1 route-target export-rt target:65500:1000
+set / network-instance prod protocols bgp-vpn bgp-instance 1 route-target import-rt target:65500:1000
+set / routing-policy prefix-set dc-subnets prefix 10.50.0.0/16 mask-length-range 16..24
+set / routing-policy prefix-set dc-any prefix 10.50.0.0/16 mask-length-range 16..32
+set / routing-policy policy to-core statement 10 match prefix prefix-set dc-subnets
+set / routing-policy policy to-core statement 10 match protocol bgp-evpn
+set / routing-policy policy to-core statement 10 action policy-result accept
+set / routing-policy policy to-core default-action policy-result reject
+set / routing-policy policy from-core statement 10 match prefix prefix-set dc-any
+set / routing-policy policy from-core statement 10 action policy-result reject
+set / routing-policy policy from-core default-action policy-result accept
+set / network-instance prod protocols bgp admin-state enable
+set / network-instance prod protocols bgp autonomous-system 65104
+set / network-instance prod protocols bgp router-id 10.255.1.22
+set / network-instance prod protocols bgp preference ebgp 100
+set / network-instance prod protocols bgp afi-safi ipv4-unicast admin-state enable
+set / network-instance prod protocols bgp afi-safi ipv4-unicast multipath ebgp maximum-paths 2
+set / network-instance prod protocols bgp group core peer-as 65000
+set / network-instance prod protocols bgp group core import-policy [ from-core ]
+set / network-instance prod protocols bgp group core export-policy [ to-core ]
+set / network-instance prod protocols bgp neighbor 10.254.2.4 peer-group core
+set / network-instance prod protocols bgp neighbor 10.254.2.4 description hq-core1
+set / network-instance prod protocols bgp neighbor 10.254.2.6 peer-group core
+set / network-instance prod protocols bgp neighbor 10.254.2.6 description hq-core2

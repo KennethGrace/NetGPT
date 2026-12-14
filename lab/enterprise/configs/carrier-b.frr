@@ -1,0 +1,41 @@
+frr version 10.4.1
+frr defaults traditional
+hostname carrier-b
+service integrated-vtysh-config
+!
+interface eth1
+ description wan2
+ ip address 100.64.2.0/31
+exit
+!
+interface eth2
+ description br1
+ ip address 100.64.2.2/31
+exit
+!
+interface eth3
+ description br3
+ ip address 100.64.2.4/31
+exit
+!
+router bgp 64501
+ bgp router-id 100.64.2.0
+ no bgp ebgp-requires-policy
+ neighbor 100.64.2.1 remote-as 65000
+ neighbor 100.64.2.1 description wan2
+ neighbor 100.64.2.3 remote-as 65201
+ neighbor 100.64.2.3 description br1
+ neighbor 100.64.2.5 remote-as 65203
+ neighbor 100.64.2.5 description br3
+ !
+ address-family ipv4 unicast
+  redistribute connected route-map CUSTOMER-LINKS
+ exit-address-family
+exit
+!
+ip prefix-list CUSTOMER-LINKS seq 5 permit 100.64.0.0/10 le 32
+!
+route-map CUSTOMER-LINKS permit 10
+ match ip address prefix-list CUSTOMER-LINKS
+exit
+!
