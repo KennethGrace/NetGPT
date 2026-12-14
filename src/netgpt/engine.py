@@ -550,16 +550,22 @@ class Engine:
     async def layer2(self) -> tuple[Topology, list[Interface]]:
         """
         The layer 2 graph, and every device's interfaces, which layer 3 and the path walk
-        need too. At a moment, the graph has no hosts: ARP tables aren't kept.
+        need too. At a moment, the graph has no hosts: ARP tables aren't kept. BGP's
+        sessions only join the addresses of each router outside the inventory into one
+        node, so a device whose sessions can't be read isn't an error of the graph's.
         """
-        (neighbors, lldp_errors), (bindings, arp_errors), (macs, mac_errors), (found, interface_errors) = await asyncio.gather(
-            self.collect(None, "lldp_neighbors"),
-            self.collect(None, "arp_table", optional=self.moment is not None),
-            self.collect(None, "mac_table", optional=True),
-            self.collect(None, "interfaces", optional=True),
+        (neighbors, lldp_errors), (bindings, arp_errors), (macs, mac_errors), (found, interface_errors), (sessions, _) = (
+            await asyncio.gather(
+                self.collect(None, "lldp_neighbors"),
+                self.collect(None, "arp_table", optional=self.moment is not None),
+                self.collect(None, "mac_table", optional=True),
+                self.collect(None, "interfaces", optional=True),
+                self.collect(None, "bgp_sessions", optional=True),
+            )
         )
         errors = once(lldp_errors + arp_errors + mac_errors + interface_errors)
-        return build_topology(self.devices(), neighbors, bindings, errors, self.is_management, macs, found), found
+        graph = build_topology(self.devices(), neighbors, bindings, errors, self.is_management, macs, found, sessions)
+        return graph, found
 
     async def at_layer(self, topology: Topology, found: list[Interface], layer: Layer, network_instance: str) -> Topology:
         """The layer 2 graph redrawn at another layer, in one network instance."""

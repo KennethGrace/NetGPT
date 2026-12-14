@@ -11,7 +11,7 @@ import re
 
 import pytest
 
-from netgpt.primitives import ArpEntry, DeviceError, DeviceInfo, Interface, LldpNeighbor, MacEntry
+from netgpt.primitives import ArpEntry, BgpSession, DeviceError, DeviceInfo, Interface, LldpNeighbor, MacEntry
 from netgpt.topology import Topology, TopologyNode, build_l3, build_topology, cables
 from netgpt.views import ViewError, describe, focused, make_view, named
 
@@ -541,3 +541,132 @@ def test_an_address_two_nodes_hold_names_them_both() -> None:
     assert named(graph, ["10.0.0.254", "10.0.0.1"]) == {
         "10.0.0.254": {"core1.example.net", "core2.example.net"}, "10.0.0.1": {"10.0.0.1"},
     }
+
+
+# A WAN router and two branches on a carrier, which each reaches at an address of its own: the enterprise lab's carrier-a.
+CARRIED = [
+    DeviceInfo(name="wan1", platform="nokia_srlinux", host="172.20.20.71", role="wan"),
+    DeviceInfo(name="br1", platform="nokia_srlinux", host="172.20.20.72", role="branch"),
+    DeviceInfo(name="br2", platform="nokia_srlinux", host="172.20.20.73", role="branch"),
+]
+CARRIER_PORTS = [
+    Interface(device="wan1", name="ethernet-1/1.0", network_instance="default", mode="routed", addresses=["100.64.1.1/31"]),
+    Interface(device="br1", name="ethernet-1/1.0", network_instance="default", mode="routed", addresses=["100.64.1.3/31"]),
+    Interface(device="br1", name="ethernet-1/2.0", network_instance="default", mode="routed", addresses=["100.64.2.3/31"]),
+    Interface(device="br2", name="ethernet-1/1.0", network_instance="default", mode="routed", addresses=["100.64.1.5/31"]),
+]
+CARRIER_ARP = [
+    ArpEntry(device="wan1", interface="ethernet-1/1.0", ip_address="100.64.1.0", mac="02:00:00:00:01:00"),
+    ArpEntry(device="br1", interface="ethernet-1/1.0", ip_address="100.64.1.2", mac="02:00:00:00:01:02"),
+    ArpEntry(device="br1", interface="ethernet-1/2.0", ip_address="100.64.2.2", mac="02:00:00:00:02:02"),
+    ArpEntry(device="br2", interface="ethernet-1/1.0", ip_address="100.64.1.4", mac="02:00:00:00:01:04"),
+]
+
+
+def session(device: str, peer: str, router_id: str, peer_as: int, local_as: int, description: str | None) -> BgpSession:
+    return BgpSession(
+        device=device, network_instance="default", peer_address=peer, peer_as=peer_as, peer_router_id=router_id,
+        local_as=local_as, description=description, state="Established",
+    )
+
+
+CARRIER_SESSIONS = [
+    session("wan1", "100.64.1.0", "100.64.1.0", 64500, 65000, "carrier-a"),
+    session("br1", "100.64.1.2", "100.64.1.0", 64500, 65201, "carrier-a"),
+    session("br2", "100.64.1.4", "100.64.1.0", 64500, 65202, "carrier-a"),
+    session("br1", "100.64.2.2", "100.64.2.0", 64501, 65201, "carrier-b"),
+]
+
+
+def carried(sessions: list[BgpSession], neighbors: list[LldpNeighbor] = ()) -> Topology:
+    return build_topology(CARRIED, list(neighbors), CARRIER_ARP, [], is_management, interfaces=CARRIER_PORTS, sessions=sessions)
+
+
+def touching(topology: Topology, node_id: str) -> list[str]:
+    return sorted(link.id for link in topology.links if node_id in (link.a.node, link.b.node))
+
+
+def test_a_router_bgp_peers_with_at_several_addresses_is_one_node_named_by_its_router_id() -> None:
+    l2 = carried(CARRIER_SESSIONS)
+    carrier = node(l2, "100.64.1.0")
+    assert (carrier.kind, carrier.label, carrier.router_id, carrier.asn) == ("neighbor", "carrier-a", "100.64.1.0", 64500)
+    assert sorted(carrier.addresses) == ["100.64.1.0", "100.64.1.2", "100.64.1.4"]
+    assert sorted(carrier.macs) == ["02:00:00:00:01:00", "02:00:00:00:01:02", "02:00:00:00:01:04"]
+    assert "BGP on br1 (default): 100.64.1.2 in AS 64500 sent router ID 100.64.1.0, described as carrier-a; Established." in (
+        carrier.evidence
+    )
+    # Each branch is cabled to it where it was a host of its own, so the branches are islands no more.
+    assert touching(l2, "100.64.1.0") == [
+        "100.64.1.0--br1:ethernet-1/1", "100.64.1.0--br2:ethernet-1/1", "100.64.1.0--wan1:ethernet-1/1",
+    ]
+    assert [item.id for item in l2.nodes if item.kind == "host"] == []
+    assert (node(l2, "100.64.2.0").label, node(l2, "100.64.2.0").addresses) == ("carrier-b", ["100.64.2.2"])
+    assert [item for item in l2.nodes if item.kind == "as"] == []  # Each carrier is one router: its node says its AS.
+
+    l3 = build_l3(CARRIED, l2, CARRIER_PORTS, is_management)
+    assert sorted((link.id, link.subnet) for link in l3.links if "100.64.1.0" in (link.a.node, link.b.node)) == [
+        ("100.64.1.0--br1:ethernet-1/1.0", "100.64.1.2/31"),
+        ("100.64.1.0--br2:ethernet-1/1.0", "100.64.1.4/31"),
+        ("100.64.1.0--wan1:ethernet-1/1.0", "100.64.1.0/31"),
+    ]
+
+
+def test_a_bgp_peer_is_named_by_its_description_too() -> None:
+    l2 = carried(CARRIER_SESSIONS)
+    assert {item.id for item in focused(l2, ["Carrier-A"]).nodes} == {"100.64.1.0", "wan1", "br1", "br2"}
+    with pytest.raises(ViewError) as refused:
+        focused(l2, ["carrier-c"])
+    assert "100.64.1.0 (carrier-a), 100.64.2.0 (carrier-b)" in str(refused.value)
+    view = make_view(l2, "The carrier", ["carrier-a"], [], {})
+    assert "In focus: 100.64.1.0 (carrier-a)." in describe(view)
+
+
+def test_routers_outside_in_one_other_as_are_joined_by_a_node_for_it() -> None:
+    # carrier-a's sites reach two of its routers: wan1 one, the branches another.
+    sessions = [
+        session("wan1", "100.64.1.0", "100.64.1.0", 64500, 65000, "carrier-a pe1"),
+        session("br1", "100.64.1.2", "198.51.100.2", 64500, 65201, "carrier-a pe2"),
+        session("br2", "100.64.1.4", "198.51.100.2", 64500, 65202, "carrier-a pe2"),
+    ]
+    l2 = carried(sessions)
+    cloud = node(l2, "AS64500")
+    assert (cloud.kind, cloud.label, cloud.asn) == ("as", "AS 64500", 64500)
+    assert touching(l2, "AS64500") == ["100.64.1.0--AS64500", "198.51.100.2--AS64500"]
+    assert touching(l2, "198.51.100.2") == [
+        "198.51.100.2--AS64500", "198.51.100.2--br1:ethernet-1/1", "198.51.100.2--br2:ethernet-1/1",
+    ]
+    l3 = build_l3(CARRIED, l2, CARRIER_PORTS, is_management)
+    assert node(l3, "AS64500").kind == "as"
+    assert touching(l3, "AS64500") == ["100.64.1.0--AS64500", "198.51.100.2--AS64500"]
+    assert {item.id for item in focused(l2, ["AS 64500"]).nodes} == {"AS64500", "100.64.1.0", "198.51.100.2"}
+
+
+def test_routers_in_the_peers_own_as_have_no_node_for_it() -> None:
+    # Two routers outside the inventory in the WAN's own AS (route reflectors, say): the AS is the network drawn already.
+    sessions = [
+        session("wan1", "100.64.1.0", "100.64.1.0", 65000, 65000, None),
+        session("br1", "100.64.1.2", "198.51.100.2", 65000, 65000, None),
+    ]
+    l2 = carried(sessions)
+    assert [item.id for item in l2.nodes if item.kind == "as"] == []
+    assert (node(l2, "198.51.100.2").label, node(l2, "198.51.100.2").asn) == ("198.51.100.2", 65000)
+
+
+def test_an_lldp_neighbor_a_session_is_described_as_keeps_its_name_and_learns_its_router_id() -> None:
+    # The session runs between loopbacks, which ARP never sees: the description names the neighbor LLDP heard.
+    heard = [LldpNeighbor(device="wan1", interface="ethernet-1/3", neighbor="edge1.example.com", neighbor_interface="Gi2")]
+    l2 = carried([session("wan1", "10.255.0.11", "10.255.0.11", 65000, 65000, "edge1")], heard)
+    edge = node(l2, "edge1.example.com")
+    assert (edge.kind, edge.label, edge.router_id, edge.asn) == ("neighbor", "edge1.example.com", "10.255.0.11", 65000)
+    assert "10.255.0.11" in edge.addresses
+    assert touching(l2, "edge1.example.com") == ["edge1.example.com:Gi2--wan1:ethernet-1/3"]
+
+
+def test_sessions_with_inventory_devices_join_nothing() -> None:
+    sessions = [
+        session("br2", "100.64.2.3", "10.255.0.31", 65201, 65202, None),  # br1's address
+        session("wan1", "100.64.1.2", "10.255.0.30", 65201, 65000, "br1"),  # described as br1, which may not have answered
+        session("wan1", "203.0.113.9", "203.0.113.9", 64999, 65000, "nobody"),  # at an address nothing on the graph has
+    ]
+    l2 = carried(sessions)
+    assert carried([]).model_dump() == l2.model_dump()

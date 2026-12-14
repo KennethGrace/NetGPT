@@ -540,7 +540,7 @@ code .mention { margin: 0; }
 .thumbnail line.lit { stroke: var(--marker-strong); stroke-width: 3.5; stroke-linecap: round; opacity: 0.9; }
 .thumbnail circle { fill: var(--tone); stroke: color-mix(in oklab, var(--tone) 60%, black); stroke-width: 0.8; }
 .thumbnail circle.kind-host { fill: color-mix(in oklab, var(--tone) 70%, var(--card)); stroke: none; }
-.thumbnail circle.kind-neighbor, .thumbnail circle.kind-subnet, .thumbnail circle.kind-segment { fill: var(--card); stroke: var(--tone); stroke-width: 1.2; }
+.thumbnail circle.kind-neighbor, .thumbnail circle.kind-as, .thumbnail circle.kind-subnet, .thumbnail circle.kind-segment { fill: var(--card); stroke: var(--tone); stroke-width: 1.2; }
 .thumbnail circle.lit { stroke: var(--ink); stroke-width: 1.6; }
 
 /* ---- The composer */
@@ -804,7 +804,7 @@ code .mention { margin: 0; }
 #map-graph .link.focus .rate { visibility: visible; }
 #map-graph .link .rate.lossy { visibility: visible; fill: var(--warn); font-weight: 700; }
 /* A crowded map: names, ports, and rates only on what stands out, and on what the pointer is on. */
-#map-graph.crowded .node.focus:not(.kind-device):not(.lit):not(.spot):not(.selected):not(.hovered):not(.beside) .label { display: none; }
+#map-graph.crowded .node.focus:not(.known):not(.lit):not(.spot):not(.selected):not(.hovered):not(.beside) .label { display: none; }
 #map-graph.overview .link:not(.spot):not(.selected):not(.hovered):not(.beside):not(.eventful) .port:not(.flagged):not(.network),
 #map-graph.crowded .link:not(.lit):not(.spot):not(.selected):not(.hovered):not(.eventful) .port:not(.flagged),
 #map-graph.crowded .link:not(.lit):not(.spot):not(.selected):not(.hovered) .rate:not(.lossy) { visibility: hidden; }
@@ -832,6 +832,7 @@ code .mention { margin: 0; }
 #map-graph .kind-device.tone-0 .body { fill: var(--card); stroke: var(--ink); }
 #map-graph .kind-host .body { fill: color-mix(in oklab, var(--tone) 72%, var(--card)); stroke: var(--card); stroke-width: 1.5; filter: url(#lift); }
 #map-graph .kind-neighbor .body { fill: var(--card); stroke: var(--tone); stroke-width: 2.5; stroke-dasharray: 4 3; }
+#map-graph .kind-as .body { fill: color-mix(in oklab, var(--tone) 10%, var(--card)); stroke: var(--ink-2); stroke-width: 1.5; }
 #map-graph .kind-subnet .body { fill: color-mix(in oklab, var(--tone) 16%, var(--card)); stroke: color-mix(in oklab, var(--tone) 70%, var(--ink-2)); stroke-width: 1.5; }
 #map-graph .kind-segment .body { fill: var(--card); stroke: var(--muted); }
 #map-graph .glyph { font: 700 12.5px var(--font-text); fill: var(--on-tone); text-anchor: middle; stroke: none; pointer-events: none; }

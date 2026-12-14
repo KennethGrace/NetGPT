@@ -16,7 +16,7 @@ from netgpt.engine import Engine, RequestError, SharedReads
 from netgpt.guard import GuardError
 from netgpt.inventory import Inventory, InventoryError
 from netgpt.platforms import PlatformError
-from netgpt.primitives import Interface, NextHop, Route, SystemInfo
+from netgpt.primitives import BgpSession, Interface, NextHop, Route, SystemInfo
 from netgpt.statistics import Poller
 
 from fakes import CabledPlatform, FakePlatform
@@ -39,6 +39,28 @@ async def test_the_engine_reads_the_network_without_any_face(engine: Engine) -> 
     view = await engine.view("leaf1's host", focus=["198.51.100.11"])
     assert view.emphasis["198.51.100.11"] == "focus" and view.emphasis["leaf1"] == "near"
     assert [device.name for device in engine.devices()] == ["leaf1", "leaf2", "broken", "mystery"]
+
+
+class PeeringPlatform(FakePlatform):
+    """The fake platform, with leaf1 peering with spine1 over BGP, and leaf2's sessions unreadable."""
+
+    async def bgp_sessions(self) -> list[BgpSession]:
+        if self.device.name != "leaf1":
+            raise PlatformError(f"{self.device.name}: BGP timed out")
+        return [BgpSession(
+            device="leaf1", network_instance="default", peer_address="10.255.0.1", peer_as=64512, peer_router_id="10.255.0.1",
+            local_as=65000, description="spine1", state="Established",
+        )]
+
+
+@pytest.mark.anyio
+async def test_the_layer_2_graph_learns_a_neighbors_router_id_from_bgp_and_no_errors_from_it(inventory: Inventory) -> None:
+    plain = await Engine(inventory, platforms={"fake": FakePlatform}).topology()
+    peered = await Engine(inventory, platforms={"fake": PeeringPlatform}).topology()
+    spine1 = next(node for node in peered.nodes if node.id == "spine1")
+    assert (spine1.router_id, spine1.asn) == ("10.255.0.1", 64512)
+    assert [node.id for node in peered.nodes] == [node.id for node in plain.nodes]
+    assert peered.errors == plain.errors  # leaf2's BGP failing leaves its peers' addresses apart, and nothing more
 
 
 @pytest.mark.anyio

@@ -66,6 +66,7 @@ const netmap = (() => {
   const RADIUS = {
     device: { focus: 21, near: 16, context: 11 },
     neighbor: { focus: 15, near: 12, context: 9 },
+    as: { focus: 20, near: 16, context: 12 },
     host: { focus: 9, near: 7.5, context: 6 },
     segment: { focus: 9, near: 8, context: 6 },
     subnet: { focus: 12, near: 10, context: 7 },
@@ -196,7 +197,7 @@ const netmap = (() => {
     // which goes above everything (it is out of band), and a network between routers
     // in two rows, which goes between them.
     const tier = new Map();
-    const kinds = { device: 0, segment: 1, subnet: 2, neighbor: 3, host: 4 };
+    const kinds = { device: 0, segment: 1, subnet: 2, neighbor: 3, as: 4, host: 5 };
     const ordered = [...view.nodes].sort((a, b) => kinds[a.kind] - kinds[b.kind]);
     const role = (node) => TIERS[(node.role || "").toLowerCase()] ?? 1.5;
     const rows = [...new Set(ordered.filter((node) => node.kind === "device").map(role))].sort((a, b) => a - b);
@@ -217,8 +218,25 @@ const netmap = (() => {
     return tier;
   }
 
-  // How far a node's body reaches to the side: a network is drawn wider than it is tall.
-  const reach = (node) => (node.data.kind === "subnet" ? node.radius * 1.6 : node.radius);
+  // How far a node's body reaches to the side: a network, and an autonomous system's cloud, are wider than tall.
+  const wide = (kind) => kind === "subnet" || kind === "as";
+  const reach = (node) => (wide(node.data.kind) ? node.radius * 1.6 : node.radius);
+
+  function cloud(width, height) {
+    // An autonomous system's outline: bumps around an ellipse, each an arc bulging outward, for a network not seen inside.
+    const bumps = 9;
+    const points = Array.from({ length: bumps }, (_, index) => {
+      const angle = (index / bumps) * 2 * Math.PI + Math.PI / 2;
+      return [(width / 2) * 0.8 * Math.cos(angle), (height / 2) * 0.72 * Math.sin(angle)];
+    });
+    const arcs = points.map(([x, y], index) => {
+      const [px, py] = points[(index + bumps - 1) % bumps];
+      const radius = Math.hypot(x - px, y - py) * 0.62;
+      return `A${radius.toFixed(1)} ${radius.toFixed(1)} 0 0 1 ${x.toFixed(1)} ${y.toFixed(1)}`;
+    });
+    const [x0, y0] = points[bumps - 1];
+    return `M${x0.toFixed(1)} ${y0.toFixed(1)}${arcs.join("")}Z`;
+  }
 
   function endLabel(end) {
     // In the OSPF view an end is its cost. At layer 3 an end is its address, just the host
@@ -237,6 +255,7 @@ const netmap = (() => {
     const body = {
       segment: () => shape("rect", { class: "body", transform: "rotate(45)" }),
       subnet: () => shape("rect", { class: "body" }),
+      as: () => shape("path", { class: "body" }),
     }[data.kind];
     group.append(shape("circle", { class: "halo" }), shape("circle", { class: "ripple" }), shape("circle", { class: "ripple late" }));
     group.append(body ? body() : shape("circle", { class: "body" }));
@@ -426,7 +445,9 @@ const netmap = (() => {
 
   const crowded = () => nodes.size > CROWDED;
   // Whether a node's name is drawn: always on a small map; on a crowded one, a device's, or what stands out.
-  const named = (node) => !crowded() || node.data.kind === "device" || node.lit || node.emphasis !== "focus" || node.id === selected;
+  // A crowded map names its devices, and the routers outside the inventory BGP knows (a carrier, its AS): they are few.
+  const known = (data) => data.kind === "device" || data.kind === "as" || Boolean(data.router_id);
+  const named = (node) => !crowded() || known(node.data) || node.lit || node.emphasis !== "focus" || node.id === selected;
 
   function textWidth(node) {
     const note = node.emphasis === "context" ? 0 : node.note.length;
@@ -482,6 +503,7 @@ const netmap = (() => {
           "node",
           `kind-${data.kind}`,
           `tone-${netregistry.tone(data.id)}`,
+          known(data) && "known",
           node.emphasis,
           node.lit && "lit",
           node.trouble && "trouble",
@@ -510,6 +532,7 @@ const netmap = (() => {
       };
       if (data.kind === "segment") box(node.radius * 1.5, node.radius * 1.5);
       else if (data.kind === "subnet") box(reach(node) * 2, node.radius * 1.5, node.radius * 0.75);
+      else if (data.kind === "as") body.setAttribute("d", cloud(reach(node) * 2, node.radius * 2));
       else body.setAttribute("r", node.radius);
       for (const ring of element.querySelectorAll(".halo, .ripple")) ring.setAttribute("r", reach(node) + 5);
       // Labels go to the right: in a tiered drawing, links mostly leave a node up or down.
@@ -653,7 +676,8 @@ const netmap = (() => {
   function edge(node, ux, uy) {
     // How far a node's body reaches in a direction: a circle, a network's wide box, or a segment's diamond.
     const [across, down] = [Math.abs(ux) || 1e-9, Math.abs(uy) || 1e-9];
-    if (node.data.kind === "subnet") return Math.min(reach(node) / across, (node.radius * 0.75) / down);
+    if (node.data.kind === "as") return Math.min((node.radius * 1.45) / across, (node.radius * 0.9) / down);
+    if (wide(node.data.kind)) return Math.min(reach(node) / across, (node.radius * 0.75) / down);
     if (node.data.kind === "segment") return (node.radius * 1.06) / (across + down);
     return node.radius;
   }
@@ -1167,11 +1191,15 @@ const netmap = (() => {
       close.addEventListener("click", () => inspect(null));
       head.append(html("h3", "", data.label), toggle, close);
       inspector.append(head);
-      const kind = data.kind === "device" ? [data.role, data.platform].filter(Boolean).join(" · ") || "device" : data.kind;
+      const kinds = { as: "autonomous system", neighbor: "outside the inventory" };
+      const kind = data.kind === "device" ? [data.role, data.platform].filter(Boolean).join(" · ") || "device" : kinds[data.kind] || data.kind;
       inspector.append(html("p", "kind", kind));
       if (data.addresses.length) inspector.append(html("p", "addresses", data.addresses.join(", ")));
       if (data.macs && data.macs.length) inspector.append(html("p", "addresses", `MAC ${data.macs.join(", ")}`));
-      if (data.router_id) inspector.append(html("p", "kind", `OSPF router ID ${data.router_id}`));
+      // A router ID is OSPF's in the OSPF view, and elsewhere the one a router outside the inventory sent its BGP peers.
+      const protocol = current.layer === "ospf" ? "OSPF" : "BGP";
+      const identity = [data.router_id && `${protocol} router ID ${data.router_id}`, data.kind !== "as" && data.asn && `AS ${data.asn}`];
+      if (identity.some(Boolean)) inspector.append(html("p", "kind", identity.filter(Boolean).join(" · ")));
       const areas = data.areas || [];
       if (areas.length > 1) inspector.append(html("p", "kind", `Area border router: areas ${areas.join(", ")}`));
       else if (areas.length) inspector.append(html("p", "kind", `Area ${areas[0]}`));
@@ -1364,7 +1392,7 @@ const netmap = (() => {
     }
     for (const node of placed) {
       const [cx, cy] = fit(node.x, node.y);
-      const size = { device: 5, neighbor: 4, subnet: 4, segment: 3, host: 2.5 }[node.data.kind] || 3;
+      const size = { device: 5, neighbor: 4, as: 4, subnet: 4, segment: 3, host: 2.5 }[node.data.kind] || 3;
       const classes = [`tone-${netregistry.tone(node.id)}`, `kind-${node.data.kind}`, lit.has(node.id) && "lit"].filter(Boolean).join(" ");
       drawing.append(shape("circle", { cx, cy, r: size, class: classes }));
     }

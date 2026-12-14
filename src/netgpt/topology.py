@@ -17,6 +17,11 @@ networks they advertise without forming adjacencies (passive interfaces). Two
 OSPF interfaces on one network with no full adjacency are drawn too, with what
 their settings disagree on, since a missing neighbor is often the question.
 
+A router outside the inventory that BGP peers with is one node, whatever address
+each peer reaches it at: the sessions say which router ID it sent each of them.
+Several such routers in one autonomous system are joined by a node for the AS,
+since the network between them can't be seen.
+
 Every node and link keeps the evidence it came from, so a drawing can always say
 why a line is there.
 """
@@ -33,6 +38,7 @@ from pydantic import BaseModel, Field
 
 from netgpt.primitives import (
     ArpEntry,
+    BgpSession,
     DeviceError,
     DeviceInfo,
     Interface,
@@ -61,6 +67,9 @@ SECONDARY_ENTRIES = {"secondary"}
 # which SR Linux lists on the IRB as an anycast address instead.
 OWN_ARP = {"virtual-gateway"}
 
+# A router ID that names no router: what a session that never opened may report.
+NO_ROUTER_ID = "0.0.0.0"
+
 # How far an address is followed from switch to switch before giving up.
 MAX_SWITCHES = 16
 
@@ -82,12 +91,18 @@ def mac_key(mac: str | None) -> str:
 
 
 class TopologyNode(BaseModel):
-    """A device, an LLDP neighbor outside the inventory, a host found by ARP, a shared segment, or an IP network."""
+    """
+    A device, a neighbor outside the inventory (heard by LLDP, or peered with by BGP), a host found by ARP,
+    a shared segment, an IP network, or an autonomous system outside the inventory.
+    """
 
     id: str = Field(
-        description="How to name the node: a device or system name, a host's IPv4 address, a segment ID, or a network."
+        description=(
+            "How to name the node: a device or system name, a BGP peer's router ID, a host's IPv4 address, a segment ID, "
+            "a network, or an autonomous system (AS64500)."
+        )
     )
-    kind: Literal["device", "neighbor", "host", "segment", "subnet"]
+    kind: Literal["device", "neighbor", "host", "segment", "subnet", "as"]
     label: str
     plane: Plane | None = Field(
         None, description="The plane a host, neighbor, segment, or network is on. None for inventory devices: they are on both."
@@ -99,7 +114,16 @@ class TopologyNode(BaseModel):
         default_factory=list, description="The MAC addresses ARP found its addresses at, for a host or an LLDP neighbor."
     )
     error: str | None = Field(None, description="Why the device could not be fully queried.")
-    router_id: str | None = Field(None, description="In the OSPF view, the router's OSPF router ID.")
+    router_id: str | None = Field(
+        None,
+        description=(
+            "In the OSPF view, the router's OSPF router ID. At layer 2 and 3, the router ID a neighbor outside the inventory "
+            "sent its BGP peers."
+        ),
+    )
+    asn: int | None = Field(
+        None, description="The AS number of a neighbor outside the inventory that BGP peers with, or of an AS's node."
+    )
     areas: list[str] = Field(
         default_factory=list, description="In the OSPF view, the areas the router is in. More than one is an area border router."
     )
@@ -186,9 +210,28 @@ class _Graph:
         self.reporters[link_id].add(reporter)
         return link
 
+    def fold(self, gone: str, into: str) -> None:
+        """Move one node's links onto another, merging any that become the same link, and drop the node."""
+        for link_id, link in list(self.links.items()):
+            if gone not in (link.a.node, link.b.node):
+                continue
+            del self.links[link_id]
+            reporters = self.reporters.pop(link_id, set())
+            a, b = sorted((end.model_copy(update={"node": into}) if end.node == gone else end for end in (link.a, link.b)), key=str)
+            if a.node == b.node:
+                continue  # Between two of the nodes folded together: now inside one.
+            moved = f"{a}--{b}"
+            if moved in self.links:
+                merged = self.links[moved]
+                merged.evidence += [line for line in link.evidence if line not in merged.evidence]
+            else:
+                self.links[moved] = link.model_copy(update={"id": moved, "a": a, "b": b})
+            self.reporters[moved] |= reporters
+        del self.nodes[gone]
+
     def sorted(self, devices: list[DeviceInfo]) -> tuple[list[TopologyNode], list[TopologyLink]]:
         """Devices in inventory order, then everything else by kind and address."""
-        order = {"device": 0, "neighbor": 1, "host": 2, "segment": 3, "subnet": 4}
+        order = {"device": 0, "neighbor": 1, "as": 2, "host": 3, "segment": 4, "subnet": 5}
         position = {device.name: index for index, device in enumerate(devices)}
         nodes = sorted(
             self.nodes.values(),
@@ -311,6 +354,101 @@ def _interface_evidence(interfaces: list[Interface]) -> list[str]:
     return lines
 
 
+def _first_label(name: str) -> str:
+    return name.split(".")[0].lower()
+
+
+def _peers_outside(graph: _Graph, sessions: list[BgpSession], inventory: Iterable[str], own: set[str]) -> None:
+    """
+    Make each router outside the inventory that BGP peers with one node. ARP finds
+    each address a router's peers reach it at as a host of its own (a carrier's
+    router, at a different address for each site), and the sessions say which
+    router ID it sent each peer, so the hosts at one router ID's addresses become
+    one node, named by its router ID and labeled with the sessions' description.
+    An LLDP neighbor among them keeps its name, as does one the description names.
+    A router none of whose addresses is on the graph is left out: nothing would
+    connect it. Several of these routers in one AS that isn't their peers' own are
+    joined by a node for the AS, since the network between them can't be seen.
+    """
+    by_router: dict[str, list[BgpSession]] = defaultdict(list)
+    for session in sessions:
+        if session.peer_router_id and session.peer_router_id != NO_ROUTER_ID:
+            by_router[session.peer_router_id].append(session)
+    ours = {_first_label(name) for name in inventory} | {name.lower() for name in inventory}
+    named: dict[str, list[str]] = defaultdict(list)
+    for node in graph.nodes.values():
+        if node.kind == "neighbor":
+            named[node.id.lower()].append(node.id)
+            if _first_label(node.id) != node.id.lower():
+                named[_first_label(node.id)].append(node.id)
+    routers: dict[int, dict[str, list[BgpSession]]] = defaultdict(dict)
+    for router_id, found in sorted(by_router.items()):
+        addresses = list(dict.fromkeys(session.peer_address for session in found))
+        descriptions = {session.description for session in found if session.description}
+        described = descriptions.pop() if len(descriptions) == 1 else None
+        if router_id in own or own.intersection(addresses) or (described and described.lower() in ours):
+            continue  # An inventory device's: its own sessions are read from it.
+        holders = [node for node in graph.nodes.values() if set(node.addresses).intersection(addresses)]
+        if any(node.kind not in ("host", "neighbor") for node in holders):
+            continue  # An address a device answers for: not a router of its own.
+        called = named.get(described.lower(), []) if described else []
+        if len(called) == 1 and called[0] in graph.nodes and graph.nodes[called[0]] not in holders:
+            holders.append(graph.nodes[called[0]])  # The LLDP neighbor the sessions are described as: their loopback, say.
+        if not holders:
+            continue
+        lldp = sorted((node for node in holders if node.kind == "neighbor"), key=lambda node: node.id)
+        into = lldp[0].id if lldp else router_id
+        if not lldp and router_id in graph.nodes and graph.nodes[router_id] not in holders:
+            continue  # Its router ID names another node.
+        peer_as = {session.peer_as for session in found if session.peer_as is not None}
+        merged = lldp[0] if lldp else TopologyNode(id=router_id, kind="neighbor", label=described or router_id)
+        merged.router_id = router_id
+        merged.asn = peer_as.pop() if len(peer_as) == 1 else None
+        merged.plane = "data" if any(node.plane == "data" for node in holders) else holders[0].plane
+        for node in holders:
+            if node is merged:
+                continue
+            merged.addresses += [address for address in node.addresses if address not in merged.addresses]
+            merged.macs += [mac for mac in node.macs if mac not in merged.macs]
+            merged.evidence += [line for line in node.evidence if line not in merged.evidence]
+            graph.fold(node.id, into)
+        merged.addresses += [address for address in addresses if address not in merged.addresses]
+        for session in found:
+            line = (
+                f"BGP on {session.device} ({session.network_instance}): {session.peer_address}"
+                + (f" in AS {session.peer_as}" if session.peer_as is not None else "")
+                + f" sent router ID {router_id}" + (f", described as {session.description}" if session.description else "")
+                + f"; {session.state}."
+            )
+            if line not in merged.evidence:
+                merged.evidence.append(line)
+        graph.nodes[into] = merged
+        if merged.asn is not None and merged.asn not in {session.local_as for session in found}:
+            routers[merged.asn][into] = found
+
+    for asn, members in sorted(routers.items()):
+        members = {member: found for member, found in members.items() if member in graph.nodes}
+        if len(members) < 2:
+            continue  # One router: its own node says its AS.
+        cloud = graph.node(
+            f"AS{asn}",
+            kind="as",
+            label=f"AS {asn}",
+            plane="data" if any(graph.nodes[member].plane == "data" for member in members) else "management",
+            asn=asn,
+            evidence=[f"BGP: {', '.join(graph.nodes[member].label for member in members)} are in AS {asn}."],
+        )
+        for member, found in members.items():
+            node = graph.nodes[member]
+            graph.link(
+                LinkEnd(node=member),
+                LinkEnd(node=cloud.id),
+                node.plane or "data",
+                f"BGP: {node.label} is in AS {asn}, as {', '.join(sorted({session.device for session in found}))} peer with it.",
+                found[0].device,
+            )
+
+
 def build_topology(
     devices: list[DeviceInfo],
     neighbors: list[LldpNeighbor],
@@ -319,10 +457,11 @@ def build_topology(
     is_management: ManagementCheck,
     macs: Iterable[MacEntry] = (),
     interfaces: Iterable[Interface] = (),
+    sessions: Iterable[BgpSession] = (),
 ) -> Topology:
     """
-    Merge every device's LLDP, ARP, and MAC tables, and what its interfaces say,
-    into one graph of the network at layer 2.
+    Merge every device's LLDP, ARP, and MAC tables, what its interfaces say, and
+    who its BGP sessions are with, into one graph of the network at layer 2.
     """
     graph = _Graph()
     interfaces = list(interfaces)
@@ -555,6 +694,7 @@ def build_topology(
         for node in graph.nodes.values():
             if address in node.addresses and node.kind != "device" and said not in node.evidence:
                 node.evidence.append(said)
+    _peers_outside(graph, list(sessions), inventory, set(owned) | set(managed_at))
 
     for link in graph.links.values():
         for end in (link.a, link.b):
@@ -632,6 +772,20 @@ def build_l3(
         subnet = graph.node(str(network), kind="subnet", plane=plane, evidence=[said for _, _, said in found])
         for node, end, said in found:
             graph.link(end, LinkEnd(node=subnet.id), plane, said, node)
+
+    # An autonomous system's node, joining the routers outside the inventory in it that are on this layer 3 graph.
+    for node in l2.nodes:
+        if node.kind != "as":
+            continue
+        joined = [
+            (link, end) for link in l2.links for own, end in ((link.a, link.b), (link.b, link.a))
+            if own.node == node.id and end.node in graph.nodes
+        ]
+        if len(joined) < 2:
+            continue
+        graph.node(node.id, **node.model_dump(exclude={"id"}))
+        for link, end in joined:
+            graph.link(LinkEnd(node=end.node), LinkEnd(node=node.id), link.plane, link.evidence[0], end.node)
 
     nodes, links = graph.sorted(devices)
     return Topology(layer="l3", nodes=nodes, links=links, errors=l2.errors)

@@ -2160,10 +2160,10 @@
       "type": "object"
     },
     "TopologyNode": {
-      "description": "A device, an LLDP neighbor outside the inventory, a host found by ARP, a shared segment, or an IP network.",
+      "description": "A device, a neighbor outside the inventory (heard by LLDP, or peered with by BGP), a host found by ARP,\na shared segment, an IP network, or an autonomous system outside the inventory.",
       "properties": {
         "id": {
-          "description": "How to name the node: a device or system name, a host's IPv4 address, a segment ID, or a network.",
+          "description": "How to name the node: a device or system name, a BGP peer's router ID, a host's IPv4 address, a segment ID, a network, or an autonomous system (AS64500).",
           "type": "string"
         },
         "kind": {
@@ -2172,7 +2172,8 @@
             "neighbor",
             "host",
             "segment",
-            "subnet"
+            "subnet",
+            "as"
           ],
           "type": "string"
         },
@@ -2252,7 +2253,19 @@
             }
           ],
           "default": null,
-          "description": "In the OSPF view, the router's OSPF router ID."
+          "description": "In the OSPF view, the router's OSPF router ID. At layer 2 and 3, the router ID a neighbor outside the inventory sent its BGP peers."
+        },
+        "asn": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The AS number of a neighbor outside the inventory that BGP peers with, or of an AS's node."
         },
         "areas": {
           "description": "In the OSPF view, the areas the router is in. More than one is an area border router.",
@@ -2279,6 +2292,7 @@
         "macs",
         "error",
         "router_id",
+        "asn",
         "areas",
         "evidence"
       ],

@@ -63,6 +63,11 @@ class View(BaseModel):
     )
 
 
+def called(node: TopologyNode) -> str:
+    """A node's name, with its label beside it where that is another name for it: a BGP peer's description."""
+    return f"{node.id} ({node.label})" if node.kind == "neighbor" and node.label != node.id else node.id
+
+
 class _Resolver:
     """Finds the graph elements a view names, and collects the names it can't find."""
 
@@ -85,6 +90,14 @@ class _Resolver:
         for first, ids in short.items():
             if len(ids) == 1:
                 self.nodes.setdefault(first, ids[0])
+        # A BGP peer outside the inventory by its label (the sessions' description), and an AS as AS 64500.
+        labels: dict[str, list[str]] = defaultdict(list)
+        for node in graph.nodes:
+            if node.kind in ("neighbor", "as") and node.label.lower() != node.id.lower():
+                labels[node.label.lower()].append(node.id)
+        for label, ids in labels.items():
+            if len(ids) == 1:
+                self.nodes.setdefault(label, ids[0])
         self.macs: dict[str, str] = {}
         for node in graph.nodes:
             for mac in node.macs:
@@ -172,11 +185,13 @@ class _Resolver:
     def refusal(self, plane: PlaneChoice) -> ViewError:
         """The error for the names it couldn't find, with the names there are."""
         graph = self.graph
-        listed = [node for node in graph.nodes if len(graph.nodes) <= LISTED_NODES or node.kind in ("device", "neighbor")]
+        listed = [
+            node for node in graph.nodes if len(graph.nodes) <= LISTED_NODES or node.kind in ("device", "neighbor", "as")
+        ]
         counted = Counter(node.kind for node in graph.nodes if node not in listed)
         kinds = {"host": "hosts", "segment": "shared segments", "subnet": "networks"}
         rest = ", ".join(f"{count} {kinds[kind]}" for kind, count in counted.items())
-        named = ", ".join(node.id for node in listed) + (f", and {rest}, named by address" if rest else "")
+        named = ", ".join(called(node) for node in listed) + (f", and {rest}, named by address" if rest else "")
         return ViewError(
             f"There is nothing on the {plane} plane {LAYER_NAMES[graph.layer]} called {', '.join(self.unknown)}. "
             f"Its nodes are: {named}. Name a host by its address or MAC, the hosts on a network by the network, "
@@ -362,7 +377,7 @@ def focused(topology: Topology, names: list[str], plane: PlaneChoice = "data") -
 
 def describe(view: View) -> str:
     """Tell the model what the user now sees, in a few lines."""
-    focused = [node.id for node in view.nodes if view.emphasis[node.id] == "focus"]
+    focused = [called(node) for node in view.nodes if view.emphasis[node.id] == "focus"]
     aside = sum(1 for node in view.nodes if view.emphasis[node.id] == "context")
     layer = {
         "l2": "layer 2 (cables, switches, and where hosts are plugged in)",
@@ -384,7 +399,7 @@ def describe(view: View) -> str:
     else:
         dimmed = f" {aside} other node{'s are' if aside != 1 else ' is'} dimmed and pushed aside." if aside else ""
         lines.append(f"In focus: {', '.join(focused)}.{dimmed}")
-    lit_nodes = [node.id for node in view.nodes if node.id in view.highlight]
+    lit_nodes = [called(node) for node in view.nodes if node.id in view.highlight]
     lit_links = sum(1 for link in view.links if link.id in view.highlight)
     if lit_nodes or lit_links:
         between = f" and {lit_links} link{'s' if lit_links != 1 else ''}" if lit_links else ""

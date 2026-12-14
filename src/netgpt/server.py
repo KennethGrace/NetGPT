@@ -732,12 +732,15 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
         at: GraphAt = None,
     ) -> Topology:
         """
-        Return the network as a graph merged from every device's LLDP, ARP, and MAC tables and
-        interfaces, with the evidence for every node and link. layer l2 (the default) is the
-        cabling: devices, LLDP neighbors outside the inventory, shared segments, and hosts on the
-        switch port their MAC is behind. layer l3 is the routing in one network instance: routers,
-        the networks (subnets) they are on, and the hosts on those networks; switches drop out, and
-        a network between just two routers is a link between them. layer ospf is OSPF in one network
+        Return the network as a graph merged from every device's LLDP, ARP, and MAC tables,
+        interfaces, and BGP sessions, with the evidence for every node and link. layer l2 (the
+        default) is the cabling: devices, neighbors outside the inventory, shared segments, and
+        hosts on the switch port their MAC is behind. A neighbor is heard by LLDP, or is a router
+        BGP peers with: one node for its router ID, at every address its peers reach it at, labeled
+        with the sessions' description, and joined to a node for its AS when several such routers
+        are in one. layer l3 is the routing in one network instance: routers, the networks
+        (subnets) they are on, and the hosts on those networks; switches drop out, and a network
+        between just two routers is a link between them. layer ospf is OSPF in one network
         instance: the routers that run it and the areas each is in, an adjacency between each pair
         of neighbors with each end's area, cost, and state, and the networks advertised from passive
         interfaces. Two OSPF interfaces on one network that aren't full neighbors are a link too, and
@@ -746,8 +749,8 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
         """
 
         def summary() -> str:
-            kinds = {"device": "devices", "neighbor": "LLDP neighbors", "host": "hosts", "segment": "shared segments",
-                     "subnet": "networks"}
+            kinds = {"device": "devices", "neighbor": "neighbors outside the inventory", "as": "autonomous systems",
+                     "host": "hosts", "segment": "shared segments", "subnet": "networks"}
             counts = Counter(node.kind for node in graph.nodes)
             held = ", ".join(f"{counts[kind]:,} {name}" for kind, name in kinds.items() if counts[kind])
             if focus:
