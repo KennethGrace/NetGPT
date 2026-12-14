@@ -29,6 +29,7 @@ from the repository root with the lab deployed:
     python lab/game.py --lab wan --anywhere --seed 1 --model ...            # the same rounds as another game with seed 1
     python lab/game.py --scoreboard                                         # add --answers to read them
     python lab/game.py --rejudge --model ... --ollama ...                   # judge every round again
+    python lab/game.py --judge M --judge-ollama URL --model ... --ollama ...  # the judge on a server of its own
 
 A judge model reads each answer beside what the gremlin broke, and decides whether
 the root cause the answer settles on is the right one: found, partly, or missed.
@@ -435,7 +436,11 @@ async def play(args: argparse.Namespace) -> None:
     if polled and not args.poll_interval:
         raise GremlinError(f"{', '.join(polled)} can only be found in the counters, so the game has to poll: drop --poll-interval 0.")
     version = netgpt_version()
-    async with httpx.AsyncClient(base_url=args.ollama, timeout=httpx.Timeout(args.timeout, connect=10.0)) as http:
+    timeout = httpx.Timeout(args.timeout, connect=10.0)
+    async with (
+        httpx.AsyncClient(base_url=args.ollama, timeout=timeout) as http,
+        httpx.AsyncClient(base_url=args.judge_ollama or args.ollama, timeout=timeout) as judging,
+    ):
         think = args.think if args.think is not None else await supports_thinking(http, args.model)
         keep_notes = args.keep_notes
         for number, faults in enumerate(placed, 1):
@@ -453,7 +458,7 @@ async def play(args: argparse.Namespace) -> None:
                 await chat.start()
                 record = await play_round(chat, inventory, lab, faults, anywhere)
             keep_notes = chat.keep_notes
-            await judge_round(http, args.judge or args.model, record)
+            await judge_round(judging, args.judge or args.model, record)
             record.update(model=args.model, think=think, max_rounds=args.max_rounds, version=version,
                           poll_interval=args.poll_interval or None)
             if args.seed is not None:
@@ -483,7 +488,8 @@ async def rejudge(args: argparse.Namespace) -> None:
     scoreboard.
     """
     records = load_scoreboard()
-    async with httpx.AsyncClient(base_url=args.ollama, timeout=httpx.Timeout(args.timeout, connect=10.0)) as http:
+    judging = args.judge_ollama or args.ollama
+    async with httpx.AsyncClient(base_url=judging, timeout=httpx.Timeout(args.timeout, connect=10.0)) as http:
         for record in records:
             if args.faults and not set(args.faults) & {fault.name for fault in faults_of(record)}:
                 continue
@@ -583,6 +589,11 @@ def main() -> None:
     parser.add_argument("--model", default=DEFAULT_MODEL, help=f"Ollama model (default: {DEFAULT_MODEL}).")
     parser.add_argument("--judge", help="Ollama model that judges the answers (default: --model).")
     parser.add_argument("--ollama", default=DEFAULT_OLLAMA, help=f"Ollama server URL (default: {DEFAULT_OLLAMA}).")
+    parser.add_argument(
+        "--judge-ollama", metavar="URL",
+        help="Ollama server URL for the judge (default: --ollama). With a server of its own on another GPU, the judge "
+        "doesn't share the cards with the model playing, which split across them both can spill onto the CPU.",
+    )
     parser.add_argument("--context", type=int, default=DEFAULT_CONTEXT, help="Context window in tokens.")
     parser.add_argument(
         "--think", action=argparse.BooleanOptionalAction, default=None, help="Let the model reason (default: when it can)."

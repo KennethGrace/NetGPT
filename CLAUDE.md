@@ -50,6 +50,7 @@ python lab/game.py --lab wan --everywhere --faults auth ...   # every one of a f
 python lab/game.py --lab wan --no-history ...     # without what changed since before the break (+history on the board)
 python lab/game.py --lab wan --no-events ...      # without what is going on in list_devices (+events on the board)
 python lab/game.py --lab wan --anywhere --seed 1 ...   # the same breaks, in the same places, as any game with seed 1
+python lab/game.py --judge J --judge-ollama URL ...   # the judge on an Ollama of its own (another GPU), not the player's
 ```
 
 ## Layout
