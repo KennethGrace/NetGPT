@@ -1,0 +1,99 @@
+<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" xmlns:junos="http://xml.juniper.net/junos/23.2R1.14/junos" message-id="4">
+<ospf-neighbor-information-all xmlns="http://xml.juniper.net/junos/23.2R0/junos-routing">
+<ospf-instance-neighbor>
+<ospf-instance-name>master</ospf-instance-name>
+<ospf-neighbor>
+<neighbor-address>10.254.0.0</neighbor-address>
+<interface-name>ge-0/0/0.0</interface-name>
+<ospf-neighbor-state>Full</ospf-neighbor-state>
+<neighbor-id>10.255.0.1</neighbor-id>
+<neighbor-priority>128</neighbor-priority>
+<activity-timer>38</activity-timer>
+<ospf-area>0.0.0.0</ospf-area>
+<options>0x52</options>
+<dr-address>0.0.0.0</dr-address>
+<bdr-address>0.0.0.0</bdr-address>
+<neighbor-up-time junos:seconds="42654">
+11:50:54
+</neighbor-up-time>
+<neighbor-adjacency-time junos:seconds="42641">
+11:50:41
+</neighbor-adjacency-time>
+<ospf-neighbor-topology>
+<ospf-topology-name>default</ospf-topology-name>
+<ospf-topology-id>0</ospf-topology-id>
+<ospf-neighbor-topology-state>Bidirectional</ospf-neighbor-topology-state>
+</ospf-neighbor-topology>
+</ospf-neighbor>
+<ospf-neighbor>
+<neighbor-address>10.254.0.7</neighbor-address>
+<interface-name>ge-0/0/1.0</interface-name>
+<ospf-neighbor-state>Full</ospf-neighbor-state>
+<neighbor-id>10.255.0.11</neighbor-id>
+<neighbor-priority>1</neighbor-priority>
+<activity-timer>37</activity-timer>
+<ospf-area>0.0.0.0</ospf-area>
+<options>0x52</options>
+<dr-address>0.0.0.0</dr-address>
+<bdr-address>0.0.0.0</bdr-address>
+<neighbor-up-time junos:seconds="42648">
+11:50:48
+</neighbor-up-time>
+<neighbor-adjacency-time junos:seconds="42638">
+11:50:38
+</neighbor-adjacency-time>
+<ospf-neighbor-topology>
+<ospf-topology-name>default</ospf-topology-name>
+<ospf-topology-id>0</ospf-topology-id>
+<ospf-neighbor-topology-state>Bidirectional</ospf-neighbor-topology-state>
+</ospf-neighbor-topology>
+</ospf-neighbor>
+<ospf-neighbor>
+<neighbor-address>10.254.0.9</neighbor-address>
+<interface-name>ge-0/0/2.0</interface-name>
+<ospf-neighbor-state>Full</ospf-neighbor-state>
+<neighbor-id>10.255.0.12</neighbor-id>
+<neighbor-priority>1</neighbor-priority>
+<activity-timer>33</activity-timer>
+<ospf-area>0.0.0.0</ospf-area>
+<options>0x52</options>
+<dr-address>0.0.0.0</dr-address>
+<bdr-address>0.0.0.0</bdr-address>
+<neighbor-up-time junos:seconds="42651">
+11:50:51
+</neighbor-up-time>
+<neighbor-adjacency-time junos:seconds="42651">
+11:50:51
+</neighbor-adjacency-time>
+<ospf-neighbor-topology>
+<ospf-topology-name>default</ospf-topology-name>
+<ospf-topology-id>0</ospf-topology-id>
+<ospf-neighbor-topology-state>Bidirectional</ospf-neighbor-topology-state>
+</ospf-neighbor-topology>
+</ospf-neighbor>
+<ospf-neighbor>
+<neighbor-address>10.254.0.15</neighbor-address>
+<interface-name>ge-0/0/3.0</interface-name>
+<ospf-neighbor-state>Full</ospf-neighbor-state>
+<neighbor-id>10.255.0.21</neighbor-id>
+<neighbor-priority>128</neighbor-priority>
+<activity-timer>39</activity-timer>
+<ospf-area>0.0.0.0</ospf-area>
+<options>0x52</options>
+<dr-address>0.0.0.0</dr-address>
+<bdr-address>0.0.0.0</bdr-address>
+<neighbor-up-time junos:seconds="42654">
+11:50:54
+</neighbor-up-time>
+<neighbor-adjacency-time junos:seconds="42646">
+11:50:46
+</neighbor-adjacency-time>
+<ospf-neighbor-topology>
+<ospf-topology-name>default</ospf-topology-name>
+<ospf-topology-id>0</ospf-topology-id>
+<ospf-neighbor-topology-state>Bidirectional</ospf-neighbor-topology-state>
+</ospf-neighbor-topology>
+</ospf-neighbor>
+</ospf-instance-neighbor>
+</ospf-neighbor-information-all>
+</rpc-reply>

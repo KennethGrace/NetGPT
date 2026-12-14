@@ -1,0 +1,22 @@
+{
+ "<get-software-information/>": "01-get-software-information.xml",
+ "<get-system-uptime-information/>": "02-get-system-uptime-information.xml",
+ "<get-chassis-inventory/>": "03-get-chassis-inventory.xml",
+ "<get-lldp-neighbors-information/>": "04-get-lldp-neighbors-information.xml",
+ "<get-lldp-interface-neighbors><interface-device>et-0/0/1</interface-device></get-lldp-interface-neighbors>": "05-get-lldp-interface-neighbors-interface-device-et-0-0-1.xml",
+ "<get-lldp-interface-neighbors><interface-device>et-0/0/0</interface-device></get-lldp-interface-neighbors>": "06-get-lldp-interface-neighbors-interface-device-et-0-0-0.xml",
+ "<get-interface-information><extensive/></get-interface-information>": "07-get-interface-information-extensive.xml",
+ "<get-ethernet-switching-table-information/>": "08-get-ethernet-switching-table-information.xml",
+ "<get-arp-table-information><no-resolve/></get-arp-table-information>": "09-get-arp-table-information-no-resolve.xml",
+ "<get-instance-information><detail/></get-instance-information>": "10-get-instance-information-detail.xml",
+ "<get-bgp-neighbor-information/>": "11-get-bgp-neighbor-information.xml",
+ "<get-ospf-interface-information><detail/></get-ospf-interface-information>": "12-get-ospf-interface-information-detail.xml",
+ "<get-ospf-overview-information></get-ospf-overview-information>": "13-get-ospf-overview-information.xml",
+ "<get-ospf-neighbor-information><extensive/><instance>all</instance></get-ospf-neighbor-information>": "14-get-ospf-neighbor-information-extensive-instance-all.xml",
+ "<get-interface-information><terse/></get-interface-information>": "15-get-interface-information-terse.xml",
+ "<get-route-information><table>inet.0</table></get-route-information>": "16-get-route-information-table-inet-0.xml",
+ "<get-route-information><table>inet6.0</table></get-route-information>": "17-get-route-information-table-inet6-0.xml",
+ "<command format=\"text\">show bgp summary</command>": "18-command-format-text-show-bgp-summary.xml",
+ "<command format=\"text\">show ip route</command>": "19-command-format-text-show-ip-route.xml",
+ "<command format=\"text\">show bogus</command>": "20-command-format-text-show-bogus.xml"
+}

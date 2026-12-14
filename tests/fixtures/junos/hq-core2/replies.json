@@ -13,5 +13,8 @@
  "<get-ethernet-switching-table-information/>": "16-get-ethernet-switching-table-information.xml",
  "<get-arp-table-information><no-resolve/></get-arp-table-information>": "17-get-arp-table-information-no-resolve.xml",
  "<get-instance-information><detail/></get-instance-information>": "18-get-instance-information-detail.xml",
- "<get-interface-information><terse/></get-interface-information>": "20-get-interface-information-terse.xml"
+ "<get-interface-information><terse/></get-interface-information>": "20-get-interface-information-terse.xml",
+ "<get-ospf-interface-information><detail/></get-ospf-interface-information>": "16-get-ospf-interface-information-detail.xml",
+ "<get-ospf-overview-information></get-ospf-overview-information>": "17-get-ospf-overview-information.xml",
+ "<get-ospf-neighbor-information><extensive/><instance>all</instance></get-ospf-neighbor-information>": "18-get-ospf-neighbor-information-extensive-instance-all.xml"
 }

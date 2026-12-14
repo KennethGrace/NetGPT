@@ -15,5 +15,8 @@
  "<get-route-information><table>inet6.0</table></get-route-information>": "14-get-route-information-table-inet6-0.xml",
  "<command format=\"text\">show bgp summary</command>": "15-command-format-text-show-bgp-summary.xml",
  "<command format=\"text\">show ip route</command>": "16-command-format-text-show-ip-route.xml",
- "<command format=\"text\">show bogus</command>": "17-command-format-text-show-bogus.xml"
+ "<command format=\"text\">show bogus</command>": "17-command-format-text-show-bogus.xml",
+ "<get-ospf-interface-information><detail/></get-ospf-interface-information>": "18-get-ospf-interface-information-detail.xml",
+ "<get-ospf-overview-information></get-ospf-overview-information>": "19-get-ospf-overview-information.xml",
+ "<get-ospf-neighbor-information><extensive/><instance>all</instance></get-ospf-neighbor-information>": "20-get-ospf-neighbor-information-extensive-instance-all.xml"
 }

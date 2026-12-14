@@ -656,7 +656,8 @@ def _ospf_says(interface: OspfInterface) -> str:
     if interface.area_type and interface.area_type != "normal":
         settings.append(f"a {interface.area_type} area")
     if interface.authentication and interface.authentication != "none":
-        settings.append(f"{interface.authentication} authentication, keychain {interface.keychain}")
+        keychain = f", keychain {interface.keychain}" if interface.keychain else ""
+        settings.append(f"{interface.authentication} authentication{keychain}")
     if interface.passive:
         settings.append("passive")
     return f"{interface.device} {interface.interface} runs OSPF: {', '.join(settings)}."
@@ -904,6 +905,12 @@ def build_ospf(
             ]
             paired.add((end.device, end.interface))
             continue
+        if len(ends) == 1 and any(
+            neighbor.device == ends[0].device and neighbor.interface == ends[0].interface and neighbor.router_id not in router_of
+            for neighbor in heard
+        ):
+            # Its one inventory router hears a router outside the inventory there: that router is the far end, below.
+            continue
         # A network with one OSPF router on it (a LAN it advertises), two passive ones (gateways that both advertise
         # it), or several (a shared segment): a node.
         areas = sorted({end.area for end in ends})
@@ -916,16 +923,21 @@ def build_ospf(
             paired.add((end.device, end.interface))
 
     # A neighbor no inventory router accounts for: a router outside the inventory.
+    ospf_of = {(interface.device, interface.interface): interface for interface in mine}
     for neighbor in heard:
         if (neighbor.device, neighbor.interface) in paired or neighbor.router_id in router_of:
             continue
+        end = ospf_of.get((neighbor.device, neighbor.interface))
         graph.node(neighbor.router_id, kind="neighbor", plane="data", router_id=neighbor.router_id,
                    evidence=[f"{neighbor.device} hears router {neighbor.router_id} at {neighbor.address}."])
-        graph.link(
-            LinkEnd(node=neighbor.device, interface=neighbor.interface, area=neighbor.area, state=neighbor.state),
+        link = graph.link(
+            LinkEnd(node=neighbor.device, interface=neighbor.interface, area=neighbor.area, cost=end.cost if end else None,
+                    state=neighbor.state),
             LinkEnd(node=neighbor.router_id, address=neighbor.address), "data",
             f"{neighbor.device} hears {neighbor.router_id} on {neighbor.interface}: {neighbor.state}.", neighbor.device,
         )
+        if end is not None and (says := _ospf_says(end)) not in link.evidence:
+            link.evidence.append(says)
 
     nodes, links = graph.sorted(devices)
     return Topology(layer="ospf", nodes=nodes, links=links, errors=errors)

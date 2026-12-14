@@ -1,0 +1,14 @@
+<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" xmlns:junos="http://xml.juniper.net/junos/26.2R1.7-EVOI20260619095247-evo-builder-1/junos" message-id="1">
+<software-information>
+    <host-name>wan2</host-name>
+    <product-model>ptx10001-36mr</product-model>
+    <product-name>jnp10001-36mr</product-name>
+    <junos-version>26.2R1.7-EVOI20260619095247-evo-builder-1</junos-version>
+    <yocto-version>4.0.28</yocto-version>
+    <kernel-version>5.15.164-10.22.33.18-yocto-standard-juniper-19183-g14666b62b00b</kernel-version>
+    <package-information>
+        <name>junos-evo-install-ptx-fixed-x86-64-26.2R1.7-EVOI20260619095247-evo-builder-1</name>
+        <comment>JUNOS-EVO OS 64-bit [junos-evo-install-ptx-fixed-x86-64-26.2R1.7-EVOI20260619095247-evo-builder-1]</comment>
+    </package-information>
+</software-information>
+</rpc-reply>

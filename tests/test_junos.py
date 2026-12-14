@@ -5,7 +5,9 @@ lab/record_junos.py), and the CLI filtering that Junos's <command> RPC leaves to
 the driver. The switches were recorded while their EVPN overlay was down, every
 BGP session short of Established; core-bgp-established.xml is the core's sessions
 after it came up. hq-core1 (vJunos-switch, an EX9214) and wan1 (vJunosEvolved, a
-PTX10001) are the enterprise lab's, recorded the same way.
+PTX10001) are the enterprise lab's, recorded the same way, and so are hq-core2's and
+wan2's OSPF replies, recorded with MD5 on wan2's end of their link (and a keychain, a
+stub area, and an NSSA on two spare ports of wan2's).
 """
 
 from __future__ import annotations
@@ -22,6 +24,8 @@ from netgpt.guard import JUNIPER_JUNOS, GuardError
 from netgpt.inventory import Credentials, Device, Inventory, InventoryError
 from netgpt.platforms.base import PlatformError
 from netgpt.platforms.junos import CLI_HINT, JunosPlatform, NetconfOverSsh
+from netgpt.primitives import DeviceInfo
+from netgpt.topology import build_ospf
 
 from fakes import JUNOS_FIXTURES, NetconfReplay
 
@@ -338,6 +342,162 @@ async def test_a_junos_evolved_router_that_bridges_nothing_has_an_empty_mac_tabl
     platform, _ = junos("edge", Scripted(NOT_RUNNING.format(subsystem="l2cpd-service")))
     with pytest.raises(PlatformError, match="edge: the l2cpd-service subsystem is not running"):
         await platform.mac_table()
+
+
+# How Junos answers an OSPF query in an instance that runs no OSPF: output, not an error.
+OSPF_NOT_RUNNING = (
+    '<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"><output>OSPF instance is not running</output></rpc-reply>'
+)
+
+
+async def test_ospf_interfaces_say_each_setting_both_ends_of_a_link_must_agree_on() -> None:
+    # hq-core1, a vJunos-switch: a reference bandwidth of 100G makes each 1G port cost 100.
+    platform, _ = junos("hq-core1")
+    interfaces = {interface.interface: interface for interface in await platform.ospf_interfaces()}
+    assert sorted(interfaces) == ["ge-0/0/0.0", "ge-0/0/1.0", "ge-0/0/2.0", "ge-0/0/3.0", "ge-0/0/4.0", "lo0.0"]
+    to_core2 = interfaces["ge-0/0/0.0"]
+    assert (to_core2.network_instance, to_core2.router_id, to_core2.area, to_core2.area_type) == (
+        "default", "10.255.0.1", "0.0.0.0", "normal",
+    )
+    assert (to_core2.address, to_core2.network_type, to_core2.state) == ("10.254.0.0/31", "point-to-point", "point-to-point")
+    assert (to_core2.cost, to_core2.hello_interval, to_core2.dead_interval, to_core2.mtu, to_core2.neighbors) == (
+        100, 10, 40, 9178, 1,
+    )
+    assert (to_core2.authentication, to_core2.keychain, to_core2.passive) == ("none", None, False)
+    # A point-to-point link elects no designated router; Junos says 0.0.0.0.
+    assert to_core2.designated_router is None
+    loopback = interfaces["lo0.0"]
+    assert (loopback.passive, loopback.address, loopback.network_type, loopback.state) == (
+        True, "10.255.0.1/32", "broadcast", "dr-other",
+    )
+
+
+async def test_an_md5_key_and_a_keychain_s_algorithm_are_each_how_an_interface_authenticates() -> None:
+    # wan2 was recorded with MD5 on its link to hq-core2 (a key of its own), and a keychain on a spare port.
+    platform, _ = junos("wan2")
+    interfaces = {interface.interface: interface for interface in await platform.ospf_interfaces()}
+    assert {name: (interface.authentication, interface.keychain) for name, interface in interfaces.items()} == {
+        "et-0/0/0.0": ("none", None),
+        "et-0/0/1.0": ("md5", None),
+        "et-0/0/3.0": ("none", None),
+        "et-0/0/4.0": ("hmac-sha2-256", "netgpt-test"),
+        "lo0.0": ("none", None),
+    }
+    # Its adjacency with hq-core2 is gone, and so is the neighbor.
+    assert interfaces["et-0/0/1.0"].neighbors == 0
+    assert [neighbor.router_id for neighbor in await platform.ospf_neighbors()] == ["10.255.0.1"]
+
+
+async def test_stub_and_nssa_areas_are_read_from_each_interface() -> None:
+    # Two spare ports, each in an area of its own, with nothing on the far end: each is its network's DR.
+    platform, _ = junos("wan2")
+    interfaces = {interface.interface: interface for interface in await platform.ospf_interfaces()}
+    assert {name: (interface.area, interface.area_type) for name, interface in interfaces.items()} == {
+        "et-0/0/0.0": ("0.0.0.0", "normal"),
+        "et-0/0/1.0": ("0.0.0.0", "normal"),
+        "et-0/0/3.0": ("0.0.0.9", "stub"),
+        "et-0/0/4.0": ("0.0.0.10", "nssa"),
+        "lo0.0": ("0.0.0.0", "normal"),
+    }
+    spare = interfaces["et-0/0/3.0"]
+    assert (spare.network_type, spare.state, spare.designated_router) == ("broadcast", "designated-router", "10.255.0.22")
+
+
+async def test_ospf_neighbors_say_their_instance_and_how_long_each_adjacency_has_been_full() -> None:
+    platform, session = junos("hq-core1")
+    neighbors = await platform.ospf_neighbors()
+    assert session.asked == ["<get-ospf-neighbor-information><extensive/><instance>all</instance></get-ospf-neighbor-information>"]
+    assert {(neighbor.interface, neighbor.router_id, neighbor.address, neighbor.state) for neighbor in neighbors} == {
+        ("ge-0/0/0.0", "10.255.0.2", "10.254.0.1", "full"),
+        ("ge-0/0/1.0", "10.255.0.11", "10.254.0.3", "full"),
+        ("ge-0/0/2.0", "10.255.0.12", "10.254.0.5", "full"),
+        ("ge-0/0/3.0", "10.255.0.21", "10.254.0.11", "full"),
+        ("ge-0/0/4.0", "10.255.0.22", "10.254.0.13", "full"),
+    }
+    assert {(neighbor.network_instance, neighbor.area) for neighbor in neighbors} == {("default", "0.0.0.0")}
+    reply = (JUNOS_FIXTURES / "hq-core1" / session.replies[session.asked[0]]).read_text()
+    adjacent = [int(seconds) for seconds in re.findall(r'<neighbor-adjacency-time junos:seconds="(\d+)"', reply)]
+    assert [neighbor.uptime_seconds for neighbor in neighbors] == adjacent
+    to_core2 = neighbors[0]
+    assert (to_core2.priority, to_core2.dead_seconds, to_core2.state_changes) == (128, 36, None)
+
+
+async def test_a_router_that_runs_no_ospf_has_no_ospf_interfaces_or_neighbors() -> None:
+    platform, _ = junos("edge", Scripted(OSPF_NOT_RUNNING))
+    assert await platform.ospf_interfaces() == []
+    assert await platform.ospf_neighbors() == []
+
+
+class Answering:
+    """A NETCONF session that answers the RPCs it is given replies for, and any other as an instance with no OSPF."""
+
+    def __init__(self, replies: dict[str, str]) -> None:
+        self.replies = replies
+        self.asked: list[str] = []
+
+    async def open(self) -> None:
+        pass
+
+    async def rpc(self, body: str) -> str:
+        self.asked.append(body)
+        return self.replies.get(body, OSPF_NOT_RUNNING)
+
+    async def close(self) -> None:
+        pass
+
+
+async def test_ospf_is_asked_in_each_vrf_but_not_in_junos_s_own_instances_or_its_management_one() -> None:
+    # The QFX core has a VRF, Global, beside the main instance, Junos's private ones, and mgmt_junos.
+    recorded = NetconfReplay("core")
+    instances = "<get-instance-information><detail/></get-instance-information>"
+    in_global = "<instance>Global</instance>"
+    hq = NetconfReplay("hq-core1")
+    session = Answering({
+        instances: await recorded.rpc(instances),
+        f"<get-ospf-interface-information><detail/>{in_global}</get-ospf-interface-information>":
+            await hq.rpc("<get-ospf-interface-information><detail/></get-ospf-interface-information>"),
+        f"<get-ospf-overview-information>{in_global}</get-ospf-overview-information>":
+            await hq.rpc("<get-ospf-overview-information></get-ospf-overview-information>"),
+    })
+    platform, _ = junos("core", session)
+    interfaces = await platform.ospf_interfaces()
+    assert session.asked == [
+        instances,
+        "<get-ospf-interface-information><detail/></get-ospf-interface-information>",
+        f"<get-ospf-interface-information><detail/>{in_global}</get-ospf-interface-information>",
+        f"<get-ospf-overview-information>{in_global}</get-ospf-overview-information>",
+    ]
+    assert {interface.network_instance for interface in interfaces} == {"Global"}
+    assert len(interfaces) == 6
+
+
+async def test_the_recorded_routers_ospf_view_names_wan2_s_md5_and_draws_the_edge_routers_it_can_t_read() -> None:
+    names = ["hq-core1", "hq-core2", "wan1", "wan2"]
+    interfaces, ospf, heard = [], [], []
+    for name in names:
+        platform, _ = junos(name)
+        interfaces += await platform.interfaces()
+        ospf += await platform.ospf_interfaces()
+        heard += await platform.ospf_neighbors()
+    devices = [DeviceInfo(name=name, platform="juniper_junos", host="192.0.2.1") for name in names]
+    graph = build_ospf(devices, interfaces, ospf, heard, [])
+    # The c8000v edge routers are outside the inventory; each core hears both.
+    assert {node.id: node.kind for node in graph.nodes if node.kind != "device"} == {
+        "10.255.0.11": "neighbor", "10.255.0.12": "neighbor", "10.99.9.0/30": "subnet", "10.99.10.0/30": "subnet",
+    }
+    assert sorted(link.id for link in graph.links if "10.255.0.1" in link.id) == [
+        "10.255.0.11--hq-core1:ge-0/0/1.0", "10.255.0.11--hq-core2:ge-0/0/1.0",
+        "10.255.0.12--hq-core1:ge-0/0/2.0", "10.255.0.12--hq-core2:ge-0/0/2.0",
+    ]
+    problems = {link.id: link.problems for link in graph.links if link.problems}
+    assert problems == {
+        "hq-core2:ge-0/0/4.0--wan2:et-0/0/1.0": [
+            "The authentication types differ: none at hq-core2 ge-0/0/4.0, md5 at wan2 et-0/0/1.0.",
+            "Of the other 14 OSPF interfaces that aren't passive, 13 have authentication type none and 1 has hmac-sha2-256.",
+            "hq-core2 doesn't hear wan2 on ge-0/0/4.0.",
+            "wan2 doesn't hear hq-core2 on et-0/0/1.0.",
+        ]
+    }
 
 
 class Quiet:

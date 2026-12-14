@@ -282,7 +282,7 @@ sweep_networks:
 | Platform        | Transport           | Status                                                                 |
 |-----------------|---------------------|------------------------------------------------------------------------|
 | `nokia_srlinux` | JSON-RPC over HTTPS | All tools verified against SR Linux 25.10.5 in the lab. The tests replay responses recorded there. `bgp_sessions` isn't implemented yet; the OSPF tools are, against the WAN lab. |
-| `juniper_junos` | NETCONF over SSH    | Every tool but `ping`, `ping_sweep`, and the OSPF tools, verified against Junos 23.4R2 on a QFX5120 and two EX4400s. The tests replay replies recorded there, renamed. |
+| `juniper_junos` | NETCONF over SSH    | Every tool but `ping` and `ping_sweep`, verified against Junos 23.4R2 on a QFX5120 and two EX4400s, and the OSPF tools against vJunos-switch 23.2 and vJunosEvolved 26.2 in the enterprise lab. The tests replay replies recorded there, the switches' renamed. |
 | `cisco_nxos`    | CLI over SSH, `\| json` | Every tool but `ping`, `ping_sweep`, and `bgp_sessions`, verified against NX-OS 7.0(3)I7(7) on two Nexus 9396PXs and 7.3(8)N1(1) on two Nexus 5548UPs. The tests replay replies recorded there, trimmed and made anonymous. |
 
 Platform names match containerlab node kinds where there is one. `juniper_junos` and `cisco_nxos` are for hardware, which has none.

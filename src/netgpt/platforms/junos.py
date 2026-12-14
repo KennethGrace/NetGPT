@@ -32,6 +32,8 @@ from netgpt.primitives import (
     LldpNeighbor,
     MacEntry,
     NextHop,
+    OspfInterface,
+    OspfNeighbor,
     Route,
     SystemInfo,
 )
@@ -60,6 +62,17 @@ UNCONFIGURED_UNIT = ".16386"
 # What Junos's next-hop types do with a packet; any other type forwards it.
 NEXT_HOP_ACTIONS = {"local": "receive", "receive": "receive", "multirecv": "receive", "reject": "drop", "discard": "drop"}
 
+# OSPF in NetGPT's words, from Junos's: an interface's state and network type, an area's type, and a neighbor's state.
+OSPF_STATES = {"pttopt": "point-to-point", "dr": "designated-router", "bdr": "backup-designated-router",
+               "drother": "dr-other", "waiting": "waiting", "down": "down", "loopback": "loopback"}
+NETWORK_TYPES = {"p2p": "point-to-point", "lan": "broadcast", "nbma": "non-broadcast", "p2mp": "point-to-multipoint"}
+AREA_TYPES = {"not stub": "normal", "stub": "stub", "stub nssa": "nssa"}
+NEIGHBOR_STATES = {"2way": "2-way"}
+# The kinds of routing instance OSPF can run in besides the main one, and Junos's management instance, which runs none.
+ROUTING_INSTANCES = {"vrf", "virtual-router"}
+MANAGEMENT_INSTANCE = "mgmt_junos"
+NO_ROUTER = "0.0.0.0"
+
 # How Junos Evolved fails a query whose daemon it hasn't started, since nothing configured needs it.
 NOT_RUNNING = "the {subsystem} subsystem is not running"
 
@@ -69,8 +82,9 @@ CLI_HINT = (
     "This device runs Juniper Junos, whose commands differ from Cisco's. For example: show interfaces terse, "
     "show route table inet.0, show route table inet6.0, show route table <instance>.inet.0, show bgp summary, "
     "show bgp neighbor, show isis adjacency, show ospf neighbor instance all, show ethernet-switching table, "
-    "show arp no-resolve, show lldp neighbors. The typed tools (interfaces, arp_table, mac_table, routes, "
-    "bgp_sessions, lldp_neighbors) return the same records from every platform."
+    "show ospf interface detail, show configuration protocols ospf, show arp no-resolve, show lldp neighbors. "
+    "The typed tools (interfaces, arp_table, mac_table, routes, bgp_sessions, lldp_neighbors, ospf_interfaces, "
+    "ospf_neighbors) return the same records from every platform."
 )
 
 
@@ -251,6 +265,51 @@ def arrival_tables(peer: ElementTree.Element) -> list[ElementTree.Element]:
         if len(parts) == 2 or parts[0] in ("bgp", instance):
             found.append(rib)
     return found
+
+
+def router_or_none(value: str | None) -> str | None:
+    """Read a router ID, where 0.0.0.0 means none (the DR of a point-to-point link)."""
+    return None if value in (None, NO_ROUTER) else value
+
+
+def with_mask(address: str | None, mask: str | None) -> str | None:
+    """An address with the prefix length of its dotted mask: 10.254.0.0 and 255.255.255.254 are 10.254.0.0/31."""
+    if address is None:
+        return None
+    try:
+        return str(ipaddress.ip_interface(f"{address}/{mask}")) if mask else address
+    except ValueError:
+        return address
+
+
+def ospf_interface(device: str, instance: str, router_id: str | None, interface: ElementTree.Element) -> OspfInterface:
+    """Read one interface of Junos's OSPF interface detail."""
+    state = (text_of(interface, "ospf-interface-state") or "").lower()
+    stub = (text_of(interface, "ospf-stub-type") or "").lower()
+    return OspfInterface(
+        device=device,
+        network_instance=instance_name(instance),
+        router_id=router_id,
+        area=text_of(interface, "ospf-area") or "",
+        interface=text_of(interface, "interface-name") or "",
+        address=with_mask(text_of(interface, "interface-address"), text_of(interface, "address-mask")),
+        network_type=NETWORK_TYPES.get((text_of(interface, "interface-type") or "").lower()),
+        state=OSPF_STATES.get(state, state or None),
+        area_type=AREA_TYPES.get(stub, stub or None),
+        passive=interface.find("passive") is not None,
+        # A keychain's authentication is "Cryptographic", with the algorithm beside it; a key of its own is MD5.
+        authentication=(
+            text_of(interface, "authentication-key-algorithm") or text_of(interface, "authentication-type") or ""
+        ).lower() or None,
+        keychain=text_of(interface, "authentication-key-chain"),
+        cost=int_of(interface, "interface-cost"),
+        hello_interval=int_of(interface, "hello-interval"),
+        dead_interval=int_of(interface, "dead-interval"),
+        mtu=int_of(interface, "mtu"),
+        neighbors=int_of(interface, "neighbor-count"),
+        designated_router=router_or_none(text_of(interface, "dr-id")),
+        backup_designated_router=router_or_none(text_of(interface, "bdr-id")),
+    )
 
 
 def next_hops(entry: ElementTree.Element, protocol: str) -> list[NextHop]:
@@ -579,4 +638,62 @@ class JunosPlatform(Platform):
                     active_prefixes=sum(int_of(rib, "active-prefix-count") or 0 for rib in ribs) if ribs else None,
                 )
             )
+        return found
+
+    async def _routing_instances(self) -> list[str]:
+        """The routing instances OSPF can run in: the main one, and each VRF and virtual router someone configured."""
+        reply = await self._rpc("<get-instance-information><detail/></get-instance-information>")
+        found = ["master"]
+        for instance in reply.iter("instance-core"):
+            name = text_of(instance, "instance-name") or ""
+            if (
+                text_of(instance, "instance-type") in ROUTING_INSTANCES
+                and name != MANAGEMENT_INSTANCE
+                and not PRIVATE_INSTANCE.match(name)
+            ):
+                found.append(name)
+        return found
+
+    async def ospf_interfaces(self) -> list[OspfInterface]:
+        # Junos answers instance all for neighbors, but for interfaces and the overview says "OSPF instance is not
+        # running" (Junos 23.2 and Junos Evolved 26.2 alike), so each instance is asked on its own. One that runs no
+        # OSPF answers the same, with no interfaces.
+        found = []
+        for instance in await self._routing_instances():
+            within = "" if instance == "master" else f"<instance>{escape(instance)}</instance>"
+            reply = await self._rpc(f"<get-ospf-interface-information><detail/>{within}</get-ospf-interface-information>")
+            interfaces = list(reply.iter("ospf-interface"))
+            if not interfaces:
+                continue
+            # The router ID is only in the overview.
+            overview = await self._rpc(f"<get-ospf-overview-information>{within}</get-ospf-overview-information>")
+            router_id = router_or_none(text_of(overview, ".//ospf-router-id"))
+            found += [ospf_interface(self.device.name, instance, router_id, interface) for interface in interfaces]
+        return found
+
+    async def ospf_neighbors(self) -> list[OspfNeighbor]:
+        reply = await self._rpc("<get-ospf-neighbor-information><extensive/><instance>all</instance></get-ospf-neighbor-information>")
+        found = []
+        # Each instance's neighbors are grouped under its name. A reply without the groups is the main instance's.
+        for group in list(reply.iter("ospf-instance-neighbor")) or [reply]:
+            instance = text_of(group, "ospf-instance-name")
+            if PRIVATE_INSTANCE.match(instance or ""):
+                continue
+            for neighbor in group.iter("ospf-neighbor"):
+                state = (text_of(neighbor, "ospf-neighbor-state") or "unknown").lower()
+                found.append(
+                    OspfNeighbor(
+                        device=self.device.name,
+                        network_instance=instance_name(instance),
+                        area=text_of(neighbor, "ospf-area") or "",
+                        interface=text_of(neighbor, "interface-name") or "",
+                        router_id=text_of(neighbor, "neighbor-id") or "",
+                        address=text_of(neighbor, "neighbor-address"),
+                        state=NEIGHBOR_STATES.get(state, state),
+                        priority=int_of(neighbor, "neighbor-priority"),
+                        dead_seconds=int_of(neighbor, "activity-timer"),
+                        # Junos counts the adjacency's time once it forms; until then the neighbor has only an up time.
+                        uptime_seconds=seconds_of(neighbor, "neighbor-adjacency-time"),
+                    )
+                )
         return found

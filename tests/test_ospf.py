@@ -316,3 +316,27 @@ def test_a_neighbor_outside_the_inventory_is_drawn_by_its_router_id() -> None:
     assert [(node.id, node.kind) for node in graph.nodes] == [("r1", "device"), ("192.0.2.9", "neighbor")]
     [link] = graph.links
     assert {link.a.node, link.b.node} == {"r1", "192.0.2.9"} and "full" in (link.a.state, link.b.state)
+
+
+def test_a_router_outside_the_inventory_is_the_far_end_of_a_link_only_one_inventory_router_is_on() -> None:
+    # An edge router NetGPT can't read: its network has one OSPF interface NetGPT knows, which hears it.
+    outsider = OspfNeighbor(device="r1", network_instance="default", area="0.0.0.0", interface="ethernet-1/1.0",
+                            router_id="192.0.2.9", address="10.1.0.1", state="full")
+    graph = build_ospf(ROUTERS, [routed("r1", "10.1.0.0/31")], [ospf_interface("r1", "10.1.0.0")], [outsider], [])
+    assert [(node.id, node.kind) for node in graph.nodes] == [("r1", "device"), ("192.0.2.9", "neighbor")]
+    [link] = graph.links
+    end = link.a if link.a.node == "r1" else link.b
+    assert (end.interface, end.cost, end.state) == ("ethernet-1/1.0", 10, "full")
+    assert "r1 ethernet-1/1.0 runs OSPF: area 0.0.0.0, point-to-point, cost 10, hello 10s, dead 40s, MTU 1500." in link.evidence
+
+
+def test_a_router_alone_on_a_network_it_hears_no_one_on_advertises_it() -> None:
+    graph = build_ospf(ROUTERS, [routed("r1", "10.1.0.0/31")], [ospf_interface("r1", "10.1.0.0")], [], [])
+    assert [(node.id, node.kind) for node in graph.nodes] == [("r1", "device"), ("10.1.0.0/31", "subnet")]
+
+
+def test_authentication_without_a_keychain_names_none() -> None:
+    ospf = [ospf_interface("r1", "10.1.0.0", authentication="md5"), ospf_interface("r2", "10.1.0.1", authentication="none")]
+    [link] = build_ospf(ROUTERS, LINK, ospf, [], []).links
+    assert "r1 ethernet-1/1.0 runs OSPF: area 0.0.0.0, point-to-point, cost 10, hello 10s, dead 40s, MTU 1500, md5 authentication." \
+        in link.evidence

@@ -82,6 +82,8 @@ async def record(inventory: Inventory, out: Path, rename: Renamer) -> None:
             await platform.mac_table()
             await platform.arp_table()
             await platform.bgp_sessions()
+            await platform.ospf_interfaces()
+            await platform.ospf_neighbors()
             instances = {interface.network_instance for interface in await platform.interfaces() if interface.mode == "routed"}
             for instance in sorted(instances - {None, "mgmt_junos"}):
                 await platform.routes(instance)

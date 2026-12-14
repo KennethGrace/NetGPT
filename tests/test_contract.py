@@ -165,6 +165,12 @@ async def test_the_recorded_juniper_switches_tables_match_the_schema() -> None:
         found["ArpEntry"] += await platform.arp_table()
         found["Route"] += await platform.routes("default")
         found["BgpSession"] += await platform.bgp_sessions()
+    # The real switches were recorded before the driver read OSPF; the enterprise lab's routers were recorded since.
+    for name in ("hq-core1", "wan1", "wan2"):
+        device = Device(name=name, host="192.0.2.1", platform="juniper_junos", credentials="lab")
+        platform = JunosPlatform(device, Credentials(username="netgpt", password_env="UNUSED"), session=NetconfReplay(name))
+        found["OspfInterface"] += await platform.ospf_interfaces()
+        found["OspfNeighbor"] += await platform.ospf_neighbors()
     for record, items in found.items():
         assert items, record
         for item in items:
