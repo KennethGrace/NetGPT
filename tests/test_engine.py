@@ -15,7 +15,8 @@ from netgpt import engine as engine_module
 from netgpt.engine import Engine, RequestError, SharedReads
 from netgpt.guard import GuardError
 from netgpt.inventory import Inventory, InventoryError
-from netgpt.primitives import NextHop, Route, SystemInfo
+from netgpt.platforms import PlatformError
+from netgpt.primitives import Interface, NextHop, Route, SystemInfo
 from netgpt.statistics import Poller
 
 from fakes import CabledPlatform, FakePlatform
@@ -157,6 +158,36 @@ async def test_traffic_finds_each_cable_from_lldp_and_says_what_was_lost_on_it(
     [port] = found.items
     assert port.cable == "leaf1:ethernet-1/1"
     assert port.lost_in is not None and (port.lost_in.sender, port.lost_in.lost) == ("leaf1:ethernet-1/1", 100)
+
+
+class BundledPlatform(CabledPlatform):
+    """The cabled platform, with leaf2's end of the cable a member of an aggregate, named as Junos names it (a unit)."""
+
+    async def interfaces(self) -> list[Interface]:
+        if self.device.name == "broken":
+            raise PlatformError("broken: connection refused")
+        aggregate = "ae1" if self.device.name == "leaf2" else None
+        return [Interface(device=self.device.name, name="ethernet-1/1.0", mode="bridged", aggregate=aggregate)]
+
+
+@pytest.mark.anyio
+async def test_a_cable_to_a_member_of_an_aggregate_allows_for_the_lacp_its_far_end_may_not_count(
+    inventory: Inventory, counter_reads: dict[str, int]
+) -> None:
+    margins = []
+    for platform in (CabledPlatform, BundledPlatform):
+        FakePlatform.counter_reads.clear()
+        now = [1000.0]
+        poller = Poller(inventory, platforms={"fake": platform}, interval=30, clock=lambda: now[0])
+        engine = Engine(inventory, platforms={"fake": platform}, statistics=poller)
+        await poller.poll()
+        now[0] += 30
+        await poller.poll()
+        [port] = (await engine.traffic(["leaf2"])).items
+        assert port.lost_in is not None and port.lost_in.lost == 100
+        margins.append(port.lost_in.margin_percent)
+    # 30 seconds measured, a packet of LACP a second, of the 10,000 leaf1 sent.
+    assert margins[1] == pytest.approx(margins[0] + 0.3, abs=0.01)
 
 
 @pytest.mark.anyio

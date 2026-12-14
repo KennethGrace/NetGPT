@@ -80,10 +80,14 @@ class StoreError(Exception):
 
 @dataclass(frozen=True)
 class Sample:
-    """One port's counters, and when they arrived (seconds since the epoch)."""
+    """
+    One port's counters, and when they arrived (seconds since the epoch). took is how
+    long the device took to answer: its counters may have been read any moment of it.
+    """
 
     at: float
     counters: InterfaceCounters
+    took: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -299,17 +303,20 @@ class Store(ABC):
     async def close(self) -> None:
         """Let go of whatever open() took hold of."""
 
-    async def add(self, at: float, readings: Sequence[InterfaceCounters], longest: float | None = None) -> None:
+    async def add(
+        self, at: float, readings: Sequence[InterfaceCounters], longest: float | None = None, took: float = 0.0
+    ) -> None:
         """
-        Keep one poll's readings, which arrived at a moment, and each port's rate since
-        its previous reading. Each reading names its device and port. Two readings more
-        than longest seconds apart aren't measured: polls were missed, or nothing was
-        polling, and one average over the gap would stand in for every poll in it.
+        Keep one poll's readings, which arrived at a moment, took seconds after they were
+        asked for, and each port's rate since its previous reading. Each reading names its
+        device and port. Two readings more than longest seconds apart aren't measured:
+        polls were missed, or nothing was polling, and one average over the gap would
+        stand in for every poll in it.
         """
         keys = [(reading.device, reading.interface) for reading in readings]
         if missing := [key for key in keys if key not in self._latest]:
             self._latest.update(await self._recall(missing, at))
-        samples = [Sample(at, reading) for reading in readings]
+        samples = [Sample(at, reading, took) for reading in readings]
         rates = [
             rate(self._latest[key], sample, longest) if key in self._latest else None for key, sample in zip(keys, samples)
         ]
@@ -653,8 +660,10 @@ class TimescaleStore(Store):
         await connection.execute("CREATE EXTENSION IF NOT EXISTS timescaledb")
         await connection.execute(
             "CREATE TABLE IF NOT EXISTS interface_samples (at timestamptz NOT NULL, device text NOT NULL, "
-            f"interface text NOT NULL, oper_state text, speed_bps bigint, {columns})"
+            f"interface text NOT NULL, oper_state text, speed_bps bigint, {columns}, took real)"
         )
+        # How long the device took to answer: samples kept before there was a column for it have none.
+        await connection.execute("ALTER TABLE interface_samples ADD COLUMN IF NOT EXISTS took real")
         await connection.execute(
             "SELECT create_hypertable('interface_samples', by_range('at', INTERVAL '1 day'), if_not_exists => TRUE)"
         )
@@ -764,7 +773,7 @@ class TimescaleStore(Store):
     async def _recall(self, ports: Sequence[tuple[str, str]], before: float) -> dict[tuple[str, str], Sample]:
         from psycopg import Error
 
-        columns = "s.at, s.oper_state, s.speed_bps, " + ", ".join(f"s.{name}" for name in COUNTERS)
+        columns = "s.at, s.oper_state, s.speed_bps, s.took, " + ", ".join(f"s.{name}" for name in COUNTERS)
         query = (
             f"SELECT p.device, p.interface, {columns} FROM unnest(%s::text[], %s::text[]) AS p(device, interface) "
             "CROSS JOIN LATERAL (SELECT * FROM interface_samples WHERE device = p.device AND interface = p.interface "
@@ -841,13 +850,15 @@ class TimescaleStore(Store):
         try:
             async with self._ready().connection() as connection:
                 async with connection.cursor() as cursor:
-                    copy_sql = f"COPY interface_samples (at, device, interface, oper_state, speed_bps, {names}) FROM STDIN"
+                    copy_sql = (
+                        f"COPY interface_samples (at, device, interface, oper_state, speed_bps, took, {names}) FROM STDIN"
+                    )
                     async with cursor.copy(copy_sql) as copy:
                         for sample in samples:
                             reading = sample.counters
                             counters = [getattr(reading, name) for name in COUNTERS]
                             await copy.write_row([timestamp(sample.at), reading.device, reading.interface,
-                                                  reading.oper_state, reading.speed_bps, *counters])
+                                                  reading.oper_state, reading.speed_bps, sample.took, *counters])
                     copy_sql = (
                         "COPY interface_rates (start, at, device, interface, in_bps, out_bps, in_errors, out_errors, "
                         "in_discards, out_discards, flaps, speed_bps) FROM STDIN"
@@ -965,16 +976,16 @@ class TimescaleStore(Store):
 
     @staticmethod
     def _sample(device: str, port: str, row: Sequence[Any]) -> Sample:
-        """A sample from its row: at, oper_state, speed_bps, then the counters."""
-        at, oper_state, speed_bps, *counters = row
+        """A sample from its row: at, oper_state, speed_bps, took, then the counters."""
+        at, oper_state, speed_bps, took, *counters = row
         values = {name: None if value is None else int(value) for name, value in zip(COUNTERS, counters)}
         reading = InterfaceCounters(device=device, interface=port, oper_state=oper_state, speed_bps=speed_bps, **values)
-        return Sample(at.timestamp(), reading)
+        return Sample(at.timestamp(), reading, took or 0.0)
 
     async def samples(self, device: str, port: str, since: float) -> list[Sample]:
         from psycopg import Error
 
-        columns = "at, oper_state, speed_bps, " + ", ".join(COUNTERS)
+        columns = "at, oper_state, speed_bps, took, " + ", ".join(COUNTERS)
         where = "device = %(device)s AND interface = %(port)s"
         # The last sample at or before the moment, then every one after it.
         query = (

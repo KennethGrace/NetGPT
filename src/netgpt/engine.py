@@ -310,7 +310,7 @@ class Engine:
         if self.moment is not None or poller is None:
             return []
         try:
-            found = await happened(poller, math.inf, await self.cabled())
+            found = await happened(poller, math.inf, *await self.cabling())
         except StoreError as error:
             logger.warning("Reading what is going on failed: %s", error)
             return []
@@ -650,7 +650,7 @@ class Engine:
         ports = filters.ports(interface)
         names = [self.inventory.name_of(name) for name in devices] if devices else None
         poller = self.poller()
-        items, errors = await poller.traffic(names, minutes, await self.cabled())
+        items, errors = await poller.traffic(names, minutes, *await self.cabling())
         kept = [item for item in items if filters.on_port(ports, item.interface)]
         return Collection[InterfaceTraffic](items=kept, errors=errors)
 
@@ -671,6 +671,24 @@ class Engine:
                                               optional=True)
         return cables(neighbors, await self.poller().ports())
 
+    async def bundled(self) -> set[tuple[str, str]]:
+        """
+        Each port in an aggregate, as (device, port), whose LACP a cable's loss allows
+        for: from every device's interfaces, as cabled finds the cables from LLDP, as the
+        poller last read them, or read now when it has nothing.
+        """
+        known = await self.latest("interfaces")
+        if known:
+            found = [row for answer in known.values() if isinstance(answer, list) for row in answer]
+        else:
+            found, _ = await self.collect([device.name for device in self.inventory.devices], "interfaces", optional=True)
+        return {(interface.device, port_of(interface.name)) for interface in found if interface.aggregate}
+
+    async def cabling(self) -> tuple[dict[tuple[str, str], tuple[str, str]], set[tuple[str, str]]]:
+        """The cables between polled ports (cabled), and the ports in aggregates (bundled)."""
+        found, bundled = await asyncio.gather(self.cabled(), self.bundled())
+        return found, bundled
+
     async def events(self, devices: list[str] | None = None, minutes: float = 60) -> Events:
         """
         What happened on the network over the last minutes (netgpt.events): on the
@@ -682,7 +700,7 @@ class Engine:
         if minutes <= 0:
             raise RequestError("minutes is how far back to look, and more than 0.")
         names = {self.inventory.get(name).name for name in devices} if devices else None
-        found = await happened(poller, minutes, await self.cabled())
+        found = await happened(poller, minutes, *await self.cabling())
         if names is not None:
             found.events = [
                 event for event in found.events

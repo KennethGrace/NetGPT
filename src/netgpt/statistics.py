@@ -32,7 +32,7 @@ import itertools
 import logging
 import re
 import time
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -68,6 +68,10 @@ MAX_CHART_PORTS = 6
 # Each device refreshes its counters on a clock of its own (SR Linux about once a second, on the WAN lab's IXR-D2Ls),
 # so two devices' counters read together can be up to this many seconds apart, besides the moments their answers arrived.
 COUNTER_LAG = 1.0
+# A member of an aggregate sends LACP on it, at most once a second (its fast rate), and some receivers don't count the
+# LACP that arrives (a vJunos-switch doesn't): on a quiet member, most of what it carries. A cable between members
+# allows it, over every second measured.
+LACP_PER_SECOND = 1.0
 # A cable's loss over a long window doesn't say when it happened, so its last minutes are measured on their own too:
 # the page's window, so the map and the model see the same loss now.
 RECENT_LOSS = 300.0
@@ -147,12 +151,18 @@ def significant(value: float, figures: int = 3) -> float:
 
 @dataclass(frozen=True)
 class Packets:
-    """What one port counted sending, and arriving, between two polls."""
+    """
+    What one port counted sending, and arriving, between two polls: from the reading
+    that arrived at start to the one that arrived at end, each read at most start_took
+    and end_took seconds before it arrived (how long the device took to answer).
+    """
 
     start: float
     end: float
     sent: int
     arrived: int
+    start_took: float = 0.0
+    end_took: float = 0.0
 
 
 def packets(samples: Sequence[Sample], longest: float, add_errors: bool) -> list[Packets]:
@@ -168,12 +178,18 @@ def packets(samples: Sequence[Sample], longest: float, add_errors: bool) -> list
         if grew is None or not measurable(later.at - earlier.at, longest):
             continue
         arrived = grew["in_packets"] + (grew["in_errors"] if add_errors else 0)
-        found.append(Packets(start=earlier.at, end=later.at, sent=grew["out_packets"], arrived=arrived))
+        found.append(Packets(start=earlier.at, end=later.at, sent=grew["out_packets"], arrived=arrived,
+                             start_took=earlier.took, end_took=later.took))
     return found
 
 
 def cable_loss(
-    sender: str, receiver: str, sent: Sequence[Packets], received: Sequence[Packets], recent: float = RECENT_LOSS
+    sender: str,
+    receiver: str,
+    sent: Sequence[Packets],
+    received: Sequence[Packets],
+    recent: float = RECENT_LOSS,
+    uncounted: float = 0.0,
 ) -> CableLoss | None:
     """
     What one end of a cable sent beside what the other counted arriving, over the
@@ -183,14 +199,16 @@ def cable_loss(
 
     Within an unbroken run of intervals, packets counted at one end a moment before
     the other cancel out, so only the run's two ends can be off: by what the sender
-    sent in COUNTER_LAG, and in the moments between the two devices' answers, and
-    never by less than a packet, since a packet is counted whole on either side of a
-    refresh. That is the margin.
+    sent in COUNTER_LAG, and in as long as the two devices' readings can have been
+    apart (the moments between their answers, and however long each took to answer),
+    and never by less than a packet, since a packet is counted whole on either side
+    of a refresh. Packets the receiver may leave uncounted, so many a second (an
+    aggregate member's LACP), count for every second measured. That is the margin.
     """
     pairs = paired(sent, received)
     if not pairs:
         return None
-    total_sent, total_arrived, margin = measured(pairs)
+    total_sent, total_arrived, margin = measured(pairs, uncounted)
     lost = max(0, total_sent - total_arrived)
     # An interval is recent if most of it is: its middle falls inside the last recent seconds.
     latest = [pair for pair in pairs if (pair[0].start + pair[0].end) / 2 >= pairs[-1][0].end - recent]
@@ -203,7 +221,7 @@ def cable_loss(
         lost=lost,
         percent=loss_percent(lost, total_sent),
         margin_percent=loss_percent(margin, total_sent, 2),
-        recent=recent_loss(latest) if latest and len(latest) < len(pairs) else None,
+        recent=recent_loss(latest, uncounted) if latest and len(latest) < len(pairs) else None,
     )
 
 
@@ -222,7 +240,7 @@ def paired(sent: Sequence[Packets], received: Sequence[Packets]) -> list[tuple[P
     return pairs
 
 
-def measured(pairs: Sequence[tuple[Packets, Packets]]) -> tuple[int, int, float]:
+def measured(pairs: Sequence[tuple[Packets, Packets]], uncounted: float = 0.0) -> tuple[int, int, float]:
     """What the sender sent over paired intervals, what arrived, and the margin: see cable_loss."""
 
     def edge(one: Packets, other: Packets, apart: float) -> float:
@@ -230,21 +248,26 @@ def measured(pairs: Sequence[tuple[Packets, Packets]]) -> tuple[int, int, float]
         # A link carrying only hellos sends a packet every few seconds, and one of them can still be on either side.
         return max(1.0, max(one.sent, other.arrived) / (one.end - one.start) * (COUNTER_LAG + apart))
 
+    def apart(one: float, one_took: float, other: float, other_took: float) -> float:
+        """How far apart two readings that arrived at one and other can have been read: each at most took before."""
+        return max(one - (other - other_took), other - (one - one_took))
+
     margin = 0.0
     run_start = 0
     for index, (one, other) in enumerate(pairs):
         last = index + 1 == len(pairs) or pairs[index + 1][0].start != one.end or pairs[index + 1][1].start != other.end
         if last:
             first, first_other = pairs[run_start]
-            margin += edge(first, first_other, abs(first.start - first_other.start))
-            margin += edge(one, other, abs(one.end - other.end))
+            margin += edge(first, first_other, apart(first.start, first.start_took, first_other.start, first_other.start_took))
+            margin += edge(one, other, apart(one.end, one.end_took, other.end, other.end_took))
             run_start = index + 1
+    margin += uncounted * sum(one.end - one.start for one, _ in pairs)
     return sum(one.sent for one, _ in pairs), sum(other.arrived for _, other in pairs), margin
 
 
-def recent_loss(pairs: Sequence[tuple[Packets, Packets]]) -> RecentLoss:
+def recent_loss(pairs: Sequence[tuple[Packets, Packets]], uncounted: float = 0.0) -> RecentLoss:
     """A cable's loss over its last paired intervals, measured on their own."""
-    sent, arrived, margin = measured(pairs)
+    sent, arrived, margin = measured(pairs, uncounted)
     lost = max(0, sent - arrived)
     return RecentLoss(
         minutes=round((pairs[-1][0].end - pairs[0][0].start) / 60, 1),
@@ -445,6 +468,7 @@ class Poller:
             counted: tuple[list[Any], list[Any]] | PlatformError | InventoryError
             tables: dict[str, list[Any] | str] = {}
             longest = self.longest
+            took = 0.0
             try:
                 async with connect(self._inventory, name, self._platforms) as platform:
                     try:
@@ -452,12 +476,15 @@ class Poller:
                     finally:
                         logged_in(name)
                     await all_in.wait()
+                    asked = self._clock()
                     try:
                         counted = await platform.counters()
                     except UnsupportedError as error:
                         # A platform that can't count its ports can still have its tables read.
                         counted = error
                     at = self._clock()
+                    # A device that is slow to answer may have read its counters any moment after they were asked for.
+                    took = at - asked
                     if self.history:
                         tables = await self.read_tables(name, platform)
             except (InventoryError, PlatformError) as error:
@@ -477,7 +504,7 @@ class Poller:
                 return
             readings, queues = counted
             try:
-                await self.store.add(at, readings, longest=longest)
+                await self.store.add(at, readings, longest=longest, took=took)
                 if queues:
                     await self.store.add_queues(at, queues, longest=longest)
             except StoreError as error:
@@ -627,12 +654,17 @@ class Poller:
         return found
 
     async def losses(
-        self, ports: list[tuple[str, str]], cables: dict[tuple[str, str], tuple[str, str]], since: float
+        self,
+        ports: list[tuple[str, str]],
+        cables: dict[tuple[str, str], tuple[str, str]],
+        since: float,
+        bundled: Collection[tuple[str, str]] = (),
     ) -> dict[tuple[str, str], tuple[CableLoss | None, CableLoss | None]]:
         """
         For each port on a cable, what never arrived from the cable's other end, and
         what it sent that never arrived there, from both ends' samples since a moment,
-        poll by poll: at most the last MOST_POINTS polls.
+        poll by poll: at most the last MOST_POINTS polls. A cable with a member of an
+        aggregate (bundled, as (device, port)) at either end allows for its LACP.
         """
         since = max(since, self._clock() - poll_by_poll(self.interval))
         read: dict[tuple[str, str], list[Packets]] = {}
@@ -648,19 +680,25 @@ class Poller:
             if (far := cables.get(near)) is None:
                 continue
             here, there = f"{near[0]}:{near[1]}", f"{far[0]}:{far[1]}"
+            uncounted = LACP_PER_SECOND if near in bundled or far in bundled else 0.0
             found[near] = (
-                cable_loss(there, here, await intervals(*far), await intervals(*near)),
-                cable_loss(here, there, await intervals(*near), await intervals(*far)),
+                cable_loss(there, here, await intervals(*far), await intervals(*near), uncounted=uncounted),
+                cable_loss(here, there, await intervals(*near), await intervals(*far), uncounted=uncounted),
             )
         return found
 
     async def traffic(
-        self, devices: list[str] | None, minutes: float, cables: dict[tuple[str, str], tuple[str, str]] | None = None
+        self,
+        devices: list[str] | None,
+        minutes: float,
+        cables: dict[tuple[str, str], tuple[str, str]] | None = None,
+        bundled: Collection[tuple[str, str]] = (),
     ) -> tuple[list[InterfaceTraffic], list[DeviceError]]:
         """
         Each port's traffic over the last minutes, on the named devices or all of them,
         and why any device has none. A port on one of the cables, (device, port) to the
-        same at the cable's other end, says what was lost on it each way.
+        same at the cable's other end, says what was lost on it each way, allowing for
+        LACP where either end is a member of an aggregate (bundled).
         """
         known = [device.name for device in self._inventory.devices]
         names = devices or known
@@ -670,7 +708,7 @@ class Poller:
         items: list[InterfaceTraffic] = []
         errors: list[DeviceError] = []
         polled = await self.ports()
-        lost = await self.losses([(device, port) for device, port in polled if device in names], cables, since)
+        lost = await self.losses([(device, port) for device, port in polled if device in names], cables, since, bundled)
         for name in names:
             try:
                 self._inventory.get(name)

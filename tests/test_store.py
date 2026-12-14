@@ -185,6 +185,14 @@ async def test_counters_come_back_as_the_device_reported_them(make_store: MakeSt
 
 
 @pytest.mark.anyio
+async def test_how_long_a_device_took_to_answer_comes_back_with_its_counters(make_store: MakeStore) -> None:
+    store = await make_store(3600)
+    await store.add(START, [counters("leaf1", "ethernet-1/1", 1)])
+    await store.add(START + 30, [counters("leaf1", "ethernet-1/1", 2)], took=4.5)
+    assert [sample.took for sample in await store.samples("leaf1", "ethernet-1/1", since=START)] == [0.0, 4.5]
+
+
+@pytest.mark.anyio
 async def test_each_interval_between_two_polls_is_kept_as_its_rate(make_store: MakeStore) -> None:
     store = await make_store(3600)
     for at, octets in ((0, 0), (30, 3_750_000), (60, 7_500_000), (90, 7_500_000)):
@@ -539,6 +547,19 @@ async def test_samples_in_timescaledb_survive_a_restart(timescale: MakeStore) ->
     await after.add(START + 60, [counters("leaf1", "ethernet-1/1", 3_750_002)])
     found = await after.rates("leaf1", "ethernet-1/1", since=START + 30)
     assert [(found.start - START, found.end - START, found.in_bps) for found in found] == [(30, 60, 1e6)]
+
+
+@pytest.mark.anyio
+async def test_samples_kept_before_timescaledb_kept_how_long_each_took_read_as_taking_no_time(timescale: MakeStore) -> None:
+    before = await timescale(3600)
+    await before.add(START, [counters("leaf1", "ethernet-1/1", 1)], took=2.0)
+    # The table as a store made it before it had the column.
+    async with before._ready().connection() as connection:  # type: ignore[attr-defined]
+        await connection.execute("ALTER TABLE interface_samples DROP COLUMN took")
+    await before.close()
+    after = await timescale(3600)
+    await after.add(START + 30, [counters("leaf1", "ethernet-1/1", 2)], took=3.0)
+    assert [sample.took for sample in await after.samples("leaf1", "ethernet-1/1", since=START)] == [0.0, 3.0]
 
 
 @pytest.mark.anyio

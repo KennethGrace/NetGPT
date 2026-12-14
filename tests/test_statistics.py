@@ -17,7 +17,7 @@ from netgpt.inventory import Inventory
 from netgpt.platforms import PlatformError
 from netgpt.primitives import CableLoss, Interface, InterfaceCounters, OspfNeighbor, QueueDrops
 from netgpt.statistics import (
-    RECENT_LOSS, ChartError, Packets, Poller, cable_loss, describe_chart, duration, packets, per, speed_name, step_for,
+    LACP_PER_SECOND, RECENT_LOSS, ChartError, Packets, Poller, cable_loss, describe_chart, duration, packets, per, speed_name, step_for,
 )
 from netgpt.store import MemoryStore, Rate, Sample, StoreError
 
@@ -133,6 +133,28 @@ async def test_a_login_slow_to_answer_holds_the_others_back_no_longer_than_login
     polls = Poller(inventory, platforms={"fake": SlowLogin}, interval=30, store=MemoryStore(), clock=Clock())
     await polls.poll()
     assert SlowLogin.happened == ["leaf1 in", "leaf1 read", "leaf2 in", "leaf2 read"]
+
+
+class SlowAnswer(FakePlatform):
+    """leaf2 takes 6 seconds of the test's clock to answer for its counters."""
+
+    clock: Clock
+
+    async def interface_counters(self) -> list[InterfaceCounters]:
+        if self.device.name == "leaf2":
+            SlowAnswer.clock.now += 6
+        return await super().interface_counters()
+
+
+@pytest.mark.anyio
+async def test_each_sample_keeps_how_long_its_device_took_to_answer_for_its_counters(
+    inventory: Inventory, counter_reads: dict[str, int]
+) -> None:
+    SlowAnswer.clock = clock = Clock()
+    polls = Poller(inventory, platforms={"fake": SlowAnswer}, interval=30, store=MemoryStore(), clock=clock)
+    await polls.poll()
+    assert [sample.took for sample in await polls.store.samples("leaf1", "ethernet-1/1", since=0)] == [0.0]
+    assert [sample.took for sample in await polls.store.samples("leaf2", "ethernet-1/1", since=0)] == [6.0]
 
 
 class FullStore(MemoryStore):
@@ -424,6 +446,28 @@ def test_a_link_carrying_only_hellos_is_never_given_less_than_a_packet_of_margin
     assert (found.sent, found.lost, found.percent) == (15, 1, 6.67)
     # A second's packets is a seventh of one, but a packet is counted whole: one at each end of the run, 2 of 15.
     assert found.margin_percent == 13
+
+
+def test_a_device_slow_to_answer_widens_the_margin_by_however_long_it_could_have_been_reading() -> None:
+    sent = [Packets(start, start + 30, 1_000, 0) for start in (0, 30, 60, 90)]
+    quick = cable_loss("a:1", "b:1", sent, [Packets(start, start + 30, 0, 960) for start in (0, 30, 60, 90)])
+    assert quick is not None and (quick.percent, quick.margin_percent) == (4.0, 1.7)
+    # The receiver took 10 seconds to answer each poll, and read its counters some moment of them: at each end of the
+    # run, 11 seconds of 1,000 packets in 30, 733 of 4,000, though its answers arrived when the sender's did.
+    slow = [Packets(start, start + 30, 0, 960, start_took=10, end_took=10) for start in (0, 30, 60, 90)]
+    found = cable_loss("a:1", "b:1", sent, slow)
+    assert found is not None and (found.percent, found.margin_percent) == (4.0, 18)
+
+
+def test_a_cable_between_members_of_an_aggregate_allows_a_packet_a_second_of_lacp_its_receiver_may_not_count() -> None:
+    # A quiet member: LACP once a second and a few other packets, and a receiver that counts none of the LACP.
+    sent = [Packets(start, start + 30, 36, 0) for start in (0, 30, 60, 90)]
+    received = [Packets(start, start + 30, 0, 6) for start in (0, 30, 60, 90)]
+    found = cable_loss("hq-acc1:ethernet-1/49", "hq-core1:ge-0/0/7", sent, received)
+    assert found is not None and (found.lost, found.percent, found.margin_percent) == (120, 83.3, 1.7)
+    # 120 seconds measured, a packet each: 122.4 of 144.
+    allowed = cable_loss("hq-acc1:ethernet-1/49", "hq-core1:ge-0/0/7", sent, received, uncounted=LACP_PER_SECOND)
+    assert allowed is not None and allowed.margin_percent == 85
 
 
 def test_an_interval_with_a_reset_or_a_gap_isnt_counted_and_errors_are_added_where_in_packets_leaves_them_out() -> None:

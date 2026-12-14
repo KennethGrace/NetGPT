@@ -46,7 +46,7 @@ what was over lately, a sentence each with when.
 from __future__ import annotations
 
 import itertools
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
@@ -55,7 +55,7 @@ from pydantic import BaseModel, Field
 
 from netgpt.history import HISTORY, RECENT_CHANGES, Row, Snapshot, ago, canonical, clock, key_of, normal, row_name
 from netgpt.primitives import RecentLoss
-from netgpt.statistics import RECENT_LOSS, Packets, Poller, packets, paired, poll_by_poll, recent_loss, speed_name
+from netgpt.statistics import LACP_PER_SECOND, RECENT_LOSS, Packets, Poller, packets, paired, poll_by_poll, recent_loss, speed_name
 from netgpt.store import Rate, Sample, rate
 
 # A port carrying more than this share of its speed one way, over a poll, is busy.
@@ -350,18 +350,25 @@ def port_events(
 
 
 def loss_events(
-    sender: tuple[str, str], receiver: tuple[str, str], sent: Sequence[Packets], received: Sequence[Packets], now: float
+    sender: tuple[str, str],
+    receiver: tuple[str, str],
+    sent: Sequence[Packets],
+    received: Sequence[Packets],
+    now: float,
+    uncounted: float = 0.0,
 ) -> list[Event]:
     """
     Each run of at least LOSS_POLLS polls at which one end of a cable had sent more than
     the other counted arriving, beyond their margin, over the RECENT_LOSS before the
-    poll: the measure the page's map warns of, taken at every poll.
+    poll: the measure the page's map warns of, taken at every poll. uncounted is the
+    packets a second the receiver may leave uncounted (an aggregate member's LACP).
     """
     pairs = paired(sent, received)
     measures: list[RecentLoss] = []
     for index, (one, _) in enumerate(pairs):
         # The same window the traffic's recent loss is: the intervals most of which fall in the last RECENT_LOSS.
-        measures.append(recent_loss([pair for pair in pairs[: index + 1] if (pair[0].start + pair[0].end) / 2 >= one.end - RECENT_LOSS]))
+        latest = [pair for pair in pairs[: index + 1] if (pair[0].start + pair[0].end) / 2 >= one.end - RECENT_LOSS]
+        measures.append(recent_loss(latest, uncounted))
     flags = [measure.percent > measure.margin_percent for measure in measures]
     times = [(one.start, one.end) for one, _ in pairs]
     near, far = f"{sender[0]}:{sender[1]}", f"{receiver[0]}:{receiver[1]}"
@@ -531,12 +538,18 @@ def table_events(snapshots: Sequence[Snapshot], since: float, now: float) -> lis
     return found
 
 
-async def happened(poller: Poller, minutes: float, cables: dict[tuple[str, str], tuple[str, str]]) -> Events:
+async def happened(
+    poller: Poller,
+    minutes: float,
+    cables: dict[tuple[str, str], tuple[str, str]],
+    bundled: Collection[tuple[str, str]] = (),
+) -> Events:
     """
     What happened over the last minutes, as far back as the counters are read poll by
     poll and the store keeps them: on every polled port, on each of the cables, (device,
-    port) to the same at the cable's other end, and with history, in the tables.
-    Raises StoreError if the store can't say.
+    port) to the same at the cable's other end, allowing for LACP where either end is a
+    member of an aggregate (bundled), and with history, in the tables. Raises StoreError
+    if the store can't say.
     """
     now = poller.now()
     seconds = min(minutes * 60, poll_by_poll(poller.interval), poller.reach)
@@ -551,7 +564,8 @@ async def happened(poller: Poller, minutes: float, cables: dict[tuple[str, str],
         if read.get(near) and read.get(far):
             sent = packets(read[near], poller.longest, poller.errors_left_out(near[0]))
             received = packets(read[far], poller.longest, poller.errors_left_out(far[0]))
-            found.extend(loss_events(near, far, sent, received, now))
+            uncounted = LACP_PER_SECOND if near in bundled or far in bundled else 0.0
+            found.extend(loss_events(near, far, sent, received, now, uncounted))
     firsts = [samples[0].at for samples in read.values() if samples]
     if poller.history:
         snapshots = await poller.store.snapshots(since, tables=HISTORY)
