@@ -51,6 +51,9 @@ logger = logging.getLogger("netgpt")
 DEFAULT_INTERVAL = 30.0
 # The second poll comes this soon after the first, so there are rates within seconds of starting.
 FIRST_INTERVAL = 5.0
+# A poll logs in to every device before reading any device's counters, so a cable's two ends are read together. A
+# login slow to answer holds the others back this many seconds at most; that device's counters are read once it is in.
+LOGINS_AWAITED = 10.0
 # Two readings more than this many intervals apart aren't measured: polls were missed, or nothing was polling.
 LONGEST_GAP = 3
 # A window is read poll by poll while that is at most this many points a line, and from rollups past it, in the
@@ -421,7 +424,22 @@ class Poller:
         self._task: asyncio.Task[None] | None = None
 
     async def poll(self) -> None:
-        """Sample every device once, and read its tables, with history."""
+        """
+        Sample every device once, and read its tables, with history. Every device is
+        logged in to first, and then every device's counters are asked for at once, so
+        a cable's two ends are read as close together as the devices answer: an SSH
+        login takes seconds, and SR Linux has none. A login that hasn't answered
+        within LOGINS_AWAITED doesn't hold the others back any longer.
+        """
+        logging_in = {device.name for device in self._inventory.devices}
+        all_in = asyncio.Event()
+        awaited = asyncio.get_running_loop().call_later(LOGINS_AWAITED, all_in.set)
+
+        def logged_in(name: str) -> None:
+            """A device is in, or won't be: once none is still logging in, every counter is read."""
+            logging_in.discard(name)
+            if not logging_in:
+                all_in.set()
 
         async def one(name: str) -> None:
             counted: tuple[list[Any], list[Any]] | PlatformError | InventoryError
@@ -429,6 +447,11 @@ class Poller:
             longest = self.longest
             try:
                 async with connect(self._inventory, name, self._platforms) as platform:
+                    try:
+                        await platform.open()
+                    finally:
+                        logged_in(name)
+                    await all_in.wait()
                     try:
                         counted = await platform.counters()
                     except UnsupportedError as error:
@@ -441,6 +464,9 @@ class Poller:
                 logger.info("Polling %s failed: %s", name, error)
                 counted, at = error, self._clock()
                 tables = {table: str(error) for table in HISTORY if table in self._answered.get(name, ())}
+            finally:
+                # A device the inventory can't open never reaches its login.
+                logged_in(name)
             if tables:
                 try:
                     await self.store.keep_tables(self._clock(), name, tables, longest=longest)
@@ -460,7 +486,10 @@ class Poller:
                 return
             self._errors.pop(name, None)
 
-        await asyncio.gather(*(one(device.name) for device in self._inventory.devices))
+        try:
+            await asyncio.gather(*(one(device.name) for device in self._inventory.devices))
+        finally:
+            awaited.cancel()
 
     async def read_tables(self, name: str, platform: Platform) -> dict[str, list[Any] | str]:
         """

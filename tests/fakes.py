@@ -80,6 +80,9 @@ class CommandReplay:
         self.replies: dict[str, dict[str, Any]] = json.loads((self.folder / "replies.json").read_text())
         self.asked: list[str] = []
 
+    async def open(self) -> None:
+        pass
+
     async def run(self, command: str) -> Reply:
         self.asked.append(command)
         reply = self.replies[command]
@@ -103,6 +106,9 @@ class NetconfReplay:
         self.folder = JUNOS_FIXTURES / device
         self.replies: dict[str, str] = json.loads((self.folder / "replies.json").read_text())
         self.asked: list[str] = []
+
+    async def open(self) -> None:
+        pass
 
     async def rpc(self, body: str) -> str:
         self.asked.append(body)

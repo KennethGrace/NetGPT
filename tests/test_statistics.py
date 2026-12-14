@@ -7,10 +7,12 @@ between polls, so the rates are known exactly.
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Sequence
 
 import pytest
 
+from netgpt import statistics
 from netgpt.inventory import Inventory
 from netgpt.platforms import PlatformError
 from netgpt.primitives import CableLoss, Interface, InterfaceCounters, OspfNeighbor, QueueDrops
@@ -85,6 +87,52 @@ async def test_a_device_that_fails_or_cannot_be_polled_says_why_and_the_rest_sti
     assert [item.device for item in items] == ["leaf1", "leaf2"]
     reasons = {error.device: error.error for error in errors}
     assert "connection refused" in reasons["broken"] and "supported platforms: fake" in reasons["mystery"]
+
+
+class SlowLogin(FakePlatform):
+    """leaf2 takes `slow` seconds to log in, and broken can't. Each login and each read of the counters is noted."""
+
+    slow = 0.05
+    happened: list[str] = []
+
+    async def open(self) -> None:
+        if self.device.name == "broken":
+            raise PlatformError("broken: connection refused")
+        if self.device.name == "leaf2":
+            await asyncio.sleep(SlowLogin.slow)
+        SlowLogin.happened.append(f"{self.device.name} in")
+
+    async def interface_counters(self) -> list[InterfaceCounters]:
+        SlowLogin.happened.append(f"{self.device.name} read")
+        return await super().interface_counters()
+
+
+@pytest.mark.anyio
+async def test_every_device_is_logged_in_to_before_any_device_s_counters_are_read(
+    inventory: Inventory, counter_reads: dict[str, int]
+) -> None:
+    SlowLogin.happened = []
+    polls = Poller(inventory, platforms={"fake": SlowLogin}, interval=30, store=MemoryStore(), clock=Clock())
+    started = time.monotonic()
+    await polls.poll()
+    # A login that fails (broken), or a device the inventory can't open (mystery), holds nobody back.
+    assert time.monotonic() - started < statistics.LOGINS_AWAITED / 2
+    logins, reads = SlowLogin.happened[:2], SlowLogin.happened[2:]
+    assert (sorted(logins), sorted(reads)) == (["leaf1 in", "leaf2 in"], ["leaf1 read", "leaf2 read"])
+    _, errors = await polls.traffic(None, minutes=15)
+    assert "connection refused" in next(error.error for error in errors if error.device == "broken")
+
+
+@pytest.mark.anyio
+async def test_a_login_slow_to_answer_holds_the_others_back_no_longer_than_logins_are_awaited(
+    inventory: Inventory, counter_reads: dict[str, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    SlowLogin.happened = []
+    monkeypatch.setattr(SlowLogin, "slow", 0.3)
+    monkeypatch.setattr(statistics, "LOGINS_AWAITED", 0.05)
+    polls = Poller(inventory, platforms={"fake": SlowLogin}, interval=30, store=MemoryStore(), clock=Clock())
+    await polls.poll()
+    assert SlowLogin.happened == ["leaf1 in", "leaf1 read", "leaf2 in", "leaf2 read"]
 
 
 class FullStore(MemoryStore):

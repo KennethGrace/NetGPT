@@ -90,6 +90,14 @@ class Platform(ABC):
     ) -> None:
         await self.close()
 
+    async def open(self) -> None:
+        """
+        Log in to the device, if its platform logs in before a request, so the next
+        request goes straight to it. Raises PlatformError if the login fails, as that
+        request would have. The poller logs in to every device before reading any
+        device's counters, so they are read together.
+        """
+
     async def close(self) -> None:
         """Release the connection to the device."""
 

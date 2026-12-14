@@ -92,6 +92,8 @@ class Reply(NamedTuple):
 class Commands(Protocol):
     """A way to run CLI commands on one device."""
 
+    async def open(self) -> None: ...
+
     async def run(self, command: str) -> Reply: ...
 
     async def close(self) -> None: ...
@@ -103,6 +105,10 @@ class ExecOverSsh:
     def __init__(self, device: Device, credentials: Credentials) -> None:
         self._device = device
         self._login = SshLogin(device, credentials)
+
+    async def open(self) -> None:
+        """Log in now, if no connection is open, rather than at the next command."""
+        await self._login.connection()
 
     async def run(self, command: str) -> Reply:
         for attempt in (1, 2):
@@ -278,6 +284,9 @@ class NxosPlatform(Platform):
         self._session = session or ExecOverSsh(device, credentials)
         # Each feature show feature lists, and whether it is enabled, once asked.
         self._features: dict[str, bool] | None = None
+
+    async def open(self) -> None:
+        await self._session.open()
 
     async def close(self) -> None:
         await self._session.close()

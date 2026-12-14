@@ -77,6 +77,8 @@ CLI_HINT = (
 class Session(Protocol):
     """A NETCONF session: send one RPC's body, get back the reply's XML."""
 
+    async def open(self) -> None: ...
+
     async def rpc(self, body: str) -> str: ...
 
     async def close(self) -> None: ...
@@ -107,6 +109,12 @@ class NetconfOverSsh:
         except (OSError, asyncssh.Error, asyncio.IncompleteReadError) as error:
             await self.close()
             raise PlatformError(f"{self._device.name}: {type(error).__name__}: {error}") from error
+
+    async def open(self) -> None:
+        """Log in and exchange hellos now, if the session isn't open, rather than at the next RPC."""
+        async with self._lock:
+            if self._writer is None:
+                await self._open()
 
     async def rpc(self, body: str) -> str:
         async with self._lock:
@@ -273,6 +281,9 @@ class JunosPlatform(Platform):
         """The session is only for tests, which replay recorded replies through it."""
         super().__init__(device, credentials)
         self._session = session or NetconfOverSsh(device, credentials)
+
+    async def open(self) -> None:
+        await self._session.open()
 
     async def close(self) -> None:
         await self._session.close()

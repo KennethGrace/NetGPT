@@ -34,6 +34,9 @@ class Scripted:
     def __init__(self, reply: str) -> None:
         self.reply = reply
 
+    async def open(self) -> None:
+        pass
+
     async def rpc(self, body: str) -> str:
         return self.reply
 

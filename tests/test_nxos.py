@@ -38,6 +38,9 @@ class Scripted:
         self.replies = replies
         self.asked: list[str] = []
 
+    async def open(self) -> None:
+        pass
+
     async def run(self, command: str) -> Reply:
         self.asked.append(command)
         if command not in self.replies:
