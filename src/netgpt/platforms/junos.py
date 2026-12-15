@@ -620,6 +620,8 @@ class JunosPlatform(Platform):
             # An established session's addresses carry the TCP port: fd00::1+179.
             local = text_of(peer, "local-address") or text_of(peer, "bgp-option-information/local-address")
             ribs = arrival_tables(peer)
+            # Junos says None for no error.
+            error = text_of(peer, "last-error")
             found.append(
                 BgpSession(
                     device=self.device.name,
@@ -632,12 +634,13 @@ class JunosPlatform(Platform):
                     group=text_of(peer, "peer-group"),
                     description=text_of(peer, "description"),
                     state=text_of(peer, "peer-state") or "unknown",
-                    last_error=text_of(peer, "last-error"),
+                    last_error=None if error == "None" else error,
                     flags=(text_of(peer, "peer-flags") or "").split(),
                     families=(text_of(peer, "bgp-option-information/address-families") or "").split(),
                     flaps=int_of(peer, "flap-count"),
                     received_prefixes=sum(int_of(rib, "received-prefix-count") or 0 for rib in ribs) if ribs else None,
                     active_prefixes=sum(int_of(rib, "active-prefix-count") or 0 for rib in ribs) if ribs else None,
+                    sent_prefixes=sum(int_of(rib, "advertised-prefix-count") or 0 for rib in ribs) if ribs else None,
                 )
             )
         return found

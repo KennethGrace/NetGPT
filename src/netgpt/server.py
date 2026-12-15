@@ -599,10 +599,10 @@ def build_server(engine: Engine, display: bool = False, max_answer: int | None =
         """
         Return every device's BGP sessions, in every network instance: the peer's address, AS, and router ID
         (the same on every session with one router, whichever address each uses), the session's description,
-        the local address and AS the session uses, its state, the last error, the address families it
-        carries, and how many prefixes it received. Only an Established session exchanges routes; Active means
-        it is trying to connect and failing. One call covers every device; name devices only to leave the
-        others out.
+        the local address and AS the session uses, its state, the last error and when it was (a device keeps
+        it after the session comes back up), the address families it carries, and how many prefixes it
+        received and sent. Only an Established session exchanges routes; Active means it is trying to connect
+        and failing. One call covers every device; name devices only to leave the others out.
         """
         with answered():
             found = await engine.at(at).bgp_sessions(devices)

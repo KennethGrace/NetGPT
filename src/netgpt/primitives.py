@@ -371,12 +371,22 @@ class BgpSession(BaseModel):
             "(trying to open a TCP connection to the peer, and failing: Active does not mean up), OpenSent, OpenConfirm."
         )
     )
-    last_error: str | None = None
+    last_error: str | None = Field(
+        None,
+        description=(
+            "The last error that ended the session, sent or received. A device keeps it after the session comes back, "
+            "so an established session's last error is from before it came up."
+        ),
+    )
+    last_error_at: datetime | None = Field(
+        None, description="When the last error was sent or received, on UTC's clock, where the platform says (Junos doesn't)."
+    )
     flags: list[str] = Field(default_factory=list, description="The device's own notes on the session, as it spells them.")
     families: list[str] = Field(default_factory=list, description="The address families it carries, for example inet-unicast or evpn.")
     flaps: int | None = Field(None, description="How many times it has gone down.")
     received_prefixes: int | None = None
     active_prefixes: int | None = Field(None, description="How many of the received prefixes are the best route, and in use.")
+    sent_prefixes: int | None = Field(None, description="How many prefixes it sends the peer: what the device announces to it.")
 
 
 class OspfInterface(BaseModel):

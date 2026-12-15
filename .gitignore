@@ -43,6 +43,8 @@ lab/wan/.gremlin.json
 lab/enterprise/.gremlin.json
 lab/.scoreboard.jsonl
 lab/.transcripts/
+# The tools' answers before and after each break, from lab/evidence.py
+lab/.evidence/
 
 # Where this machine keeps its development database
 dev/.env

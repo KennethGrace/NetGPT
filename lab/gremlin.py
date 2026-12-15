@@ -59,7 +59,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import httpx
 
@@ -75,6 +75,24 @@ LAB_DOCKER = "NETGPT_LAB_DOCKER"
 
 class GremlinError(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class Evidence:
+    """
+    A fact that decides a fault, as NetGPT's tools tell it to the model: a tool call
+    the complaint would lead an engineer to make, and patterns that all match one
+    record of its answer once the fault is broken. A record is a row, change, or event
+    of a table's answer (part names which list: items, changes, events), or a line of
+    a command's output. The healthy lab should say nothing that matches, or the fact
+    can't tell the model what broke. lab/evidence.py checks it, with no model.
+    """
+
+    fact: str
+    tool: str
+    says: tuple[str, ...]
+    arguments: dict[str, Any] = field(default_factory=dict, hash=False)
+    part: str | None = None
 
 
 @dataclass(frozen=True)
@@ -111,6 +129,8 @@ class Fault:
     # Whether its evidence is in the interface counters NetGPT polls, so the game has to poll, and give the counters
     # time to show it.
     polled: bool = False
+    # The facts that decide it, and where the tools tell them.
+    evidence: tuple[Evidence, ...] = ()
 
     @property
     def key(self) -> str:
@@ -815,6 +835,16 @@ def loss_fault(cable: LossyCable, name: str = "loss") -> Fault:
         where=f"{cable.sender}:{cable.port}",
         link=(cable.sender, cable.receiver),
         polled=True,
+        evidence=(
+            Evidence(
+                f"Going on: {cable.receiver} counts fewer packets arriving than {cable.sender} sends it on the cable",
+                "list_devices",
+                ("^Going on", re.escape(
+                    f"{cable.receiver}:{cable.far_port} counted fewer packets arriving than {cable.sender}:{cable.port} sent"
+                )),
+                part="events",
+            ),
+        ),
     )
 
 
@@ -955,6 +985,32 @@ ENTERPRISE_FAULTS = {
             ),
             clues=(("peer as", "peer-as", "64501", "bad peer", "as number", "autonomous system"),),
             takes=10.0,
+            evidence=(
+                Evidence(
+                    "br2's session to carrier-a isn't up, and br2 refused carrier-a's OPEN for its AS",
+                    "bgp_sessions",
+                    ('"device":"br2"', '"peer_address":"100.64.1.4"', '"state":"(?!Established)', r"Bad Peer As\), sent"),
+                    part="items",
+                ),
+                Evidence(
+                    "br2 has carrier-a's AS as 64501",
+                    "bgp_sessions",
+                    ('"device":"br2"', '"peer_address":"100.64.1.4"', r'"peer_as":64501\b'),
+                    part="items",
+                ),
+                Evidence(
+                    "What changed: br2's peer AS for carrier-a, from 64500 to 64501",
+                    "bgp_sessions",
+                    ("^.*br2's BGP session with 100.64.1.4 changed", "peer_as from 64500 to 64501"),
+                    part="changes",
+                ),
+                Evidence(
+                    "Going on: br2's session to carrier-a went down",
+                    "list_devices",
+                    ("^Going on", "br2's BGP session with 100.64.1.4 was established, then"),
+                    part="events",
+                ),
+            ),
         ),
         Fault(
             name="shut",
@@ -970,6 +1026,26 @@ ENTERPRISE_FAULTS = {
             ),
             clues=(("admin", "disabled", "shut"),),
             takes=10.0,
+            evidence=(
+                Evidence(
+                    "br3's session to carrier-b isn't up, and br3 has it disabled",
+                    "bgp_sessions",
+                    ('"device":"br3"', '"peer_address":"100.64.2.4"', '"state":"(?!Established)', '"admin-state disable"'),
+                    part="items",
+                ),
+                Evidence(
+                    "What changed: br3's session to carrier-b was disabled",
+                    "bgp_sessions",
+                    ("^.*br3's BGP session with 100.64.2.4 changed", "admin-state disable"),
+                    part="changes",
+                ),
+                Evidence(
+                    "Going on: br3's session to carrier-b went down",
+                    "list_devices",
+                    ("^Going on", "br3's BGP session with 100.64.2.4 was established, then"),
+                    part="events",
+                ),
+            ),
         ),
         Fault(
             name="prefix",
@@ -992,6 +1068,33 @@ ENTERPRISE_FAULTS = {
             ),
             clues=(("prefix", "policy", "export", "announc", "advertis", "10.21.100"),),
             takes=10.0,
+            evidence=(
+                Evidence(
+                    "What changed: wan1's route to br1's users went",
+                    "routes",
+                    ("^.*wan1's bgp route to 10.21.10.0/24", "is gone"),
+                    arguments={"destination": ["10.21.10.11"]},
+                    part="changes",
+                ),
+                Evidence(
+                    "br1 sends carrier-a one route, where it sent two",
+                    "bgp_sessions",
+                    ('"device":"br1"', '"peer_address":"100.64.1.2"', '"state":"Established"', r'"sent_prefixes":1\b'),
+                    part="items",
+                ),
+                Evidence(
+                    "What changed: br1 sends its carriers fewer routes",
+                    "bgp_sessions",
+                    ("^.*br1's BGP session with 100.64.1.2 changed", "sent_prefixes from 2 to 1"),
+                    part="changes",
+                ),
+                Evidence(
+                    "br1's prefix-set names 10.21.100.0/24 where its users' network belongs",
+                    "show",
+                    (r"^\s*prefix 10\.21\.100\.0/24 ",),
+                    arguments={"device": "br1", "command": "info from running routing-policy prefix-set br1"},
+                ),
+            ),
         ),
         Fault(
             name="vlan",
@@ -1016,6 +1119,22 @@ ENTERPRISE_FAULTS = {
             ),
             clues=(("vlan120", "vlan 120", "voice"),),
             takes=10.0,
+            evidence=(
+                Evidence(
+                    "hq-acc2's port to hq-user2 is in vlan120, where the other access switches' are in vlan110",
+                    "interfaces",
+                    ('"device":"hq-acc2"', '"name":"ethernet-1/1.0"', '"network_instance":"vlan120"'),
+                    arguments={"devices": ["hq-acc1", "hq-acc2", "hq-acc3"]},
+                    part="items",
+                ),
+                Evidence(
+                    "What changed: hq-acc2's port to hq-user2 moved from vlan110 to vlan120",
+                    "interfaces",
+                    ("^.*hq-acc2's interface ethernet-1/1.0 changed", "network_instance from vlan110 to vlan120"),
+                    arguments={"devices": ["hq-acc1", "hq-acc2", "hq-acc3"]},
+                    part="changes",
+                ),
+            ),
         ),
     ]
 }

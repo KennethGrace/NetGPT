@@ -272,6 +272,21 @@ async def test_polls_more_than_three_intervals_apart_are_not_measured(inventory:
 
 
 @pytest.mark.anyio
+async def test_polls_slower_than_the_interval_are_measured_one_poll_apart(
+    inventory: Inventory, counter_reads: dict[str, int]
+) -> None:
+    # leaf2 takes 6 seconds to answer, so polls every second come 6 seconds apart: each reading is still one poll after
+    # the last, not a gap.
+    SlowAnswer.clock = clock = Clock()
+    polls = Poller(inventory, platforms={"fake": SlowAnswer}, interval=1, store=MemoryStore(), clock=clock)
+    await polls.poll()
+    await polls.poll()
+    assert polls.longest == 18
+    [port], errors = await polls.traffic(["leaf2"], minutes=1)
+    assert (errors, port.minutes) == ([], 0.1)
+
+
+@pytest.mark.anyio
 async def test_a_long_window_is_read_in_rollups_and_its_peak_is_still_the_busiest_interval(inventory: Inventory) -> None:
     clock = Clock(6 * 3600)
     polls = poller(inventory, clock, window=7 * 24 * 3600)

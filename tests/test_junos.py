@@ -199,10 +199,13 @@ async def test_an_established_session_counts_each_prefix_once_where_it_arrived()
     south, north = await platform.bgp_sessions()
     # The TCP port is not part of the address.
     assert (south.peer_address, south.local_address) == ("fd00:ff01:1:1:d281:c50f:fc26:f480", "fd00:ff01:1:1:3e08:cd0f:fc5a:bb80")
-    assert (south.state, south.flags, south.last_error) == ("Established", ["Sync"], "None")
+    # Junos says None for no error.
+    assert (south.state, south.flags, south.last_error) == ("Established", ["Sync"], None)
     # Each EVPN route is in bgp.evpn.0, where it arrived, and again in Global.evpn.0, which imported it.
     assert (south.received_prefixes, south.active_prefixes) == (1, 1)
     assert north.peer_as == 65012 and north.received_prefixes == 2
+    # What each is sent is counted once too, where it is announced from.
+    assert (south.sent_prefixes, north.sent_prefixes) == (5, 4)
 
 
 def as_one_reply(device: str, ports: list[str]) -> str:

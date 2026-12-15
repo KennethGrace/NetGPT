@@ -63,6 +63,8 @@ async def test_bgp_sessions_say_each_peer_and_its_router_id_in_every_network_ins
     assert (underlay.peer_as, underlay.peer_router_id, underlay.description, underlay.group) == (65100, "10.255.1.1", "dc-spine1", "underlay")
     assert (underlay.local_address, underlay.local_as, underlay.state, underlay.families) == ("10.254.1.5", 65103, "Established", ["ipv4-unicast"])
     assert (underlay.flaps, underlay.received_prefixes, underlay.active_prefixes, underlay.last_error) == (0, 4, 4, None)
+    # What dc-border1 announces to the spine: its two loopbacks.
+    assert underlay.sent_prefixes == 2
     # The EVPN overlay to the same spine's loopback, which sent the same router ID.
     overlay = sessions["default", "10.255.1.1"]
     assert (overlay.peer_router_id, overlay.peer_as, overlay.families, overlay.received_prefixes) == ("10.255.1.1", 65500, ["evpn"], 25)
@@ -73,7 +75,7 @@ async def test_bgp_sessions_say_each_peer_and_its_router_id_in_every_network_ins
 
 
 @pytest.mark.anyio
-async def test_a_session_that_went_down_says_which_side_sent_the_notification_that_ended_it() -> None:
+async def test_a_session_that_went_down_says_which_side_sent_the_notification_that_ended_it_and_when() -> None:
     # br1 with carrier-b's peer AS set wrong: carrier-b opened as 64501, and br1 refused it.
     platform, _ = leaf1({BGP: "enterprise/br1/bgp-carrier-b-down.json"}, "br1")
     async with platform:
@@ -81,6 +83,9 @@ async def test_a_session_that_went_down_says_which_side_sent_the_notification_th
     down = sessions["carrier-b"]
     assert (down.state, down.peer_as, down.flaps, down.received_prefixes) == ("Active", 64599, 1, 0)
     assert down.last_error == "Open Message Error (Bad Peer As), sent to the peer"
+    assert down.last_error_at == datetime(2026, 12, 14, 19, 35, 9, tzinfo=UTC)
+    # br1 still announces its two networks to carrier-a, and nothing to carrier-b.
+    assert (sessions["carrier-a"].sent_prefixes, down.sent_prefixes) == (2, 0)
     # The router ID it sent when the session last opened.
     assert down.peer_router_id == "100.64.2.0"
     assert (sessions["carrier-a"].state, sessions["carrier-a"].last_error) == ("Established", None)

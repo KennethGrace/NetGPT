@@ -518,7 +518,9 @@ def unreachable(device: str, tables: dict[str, list[Snapshot]], now: float) -> l
         found.append(Event(
             kind="unreachable", device=device, interface=None, direction=None, far_end=None, subject=device,
             earliest=earliest, began=began, ended=back,
-            says=f"{device} couldn't be read" + (", until it answered again" if back is not None else f": {said[-1]}"),
+            # The line the model reads ends the sentence: an error's own period would end it twice.
+            says=f"{device} couldn't be read"
+            + (", until it answered again" if back is not None else f": {said[-1].rstrip('.')}"),
             evidence=evidence,
         ))
     return found

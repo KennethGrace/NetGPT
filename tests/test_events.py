@@ -218,6 +218,14 @@ def test_a_device_whose_every_table_failed_at_once_was_unreachable_until_it_answ
     }
     [event] = unreachable("hq-core", tables, now=240)
     assert (event.kind, event.earliest, event.began, event.ended) == ("unreachable", 60, 90, 180)
+    # While it goes on, it says the error, which ends the sentence once though the error ends in a period of its own.
+    timeout = "hq-core: no NETCONF reply within 60 seconds."
+    going = {table: series[:1] + [snapshot(table, 90, 150, timeout)] for table, series in tables.items()}
+    [still] = unreachable("hq-core", going, now=150)
+    assert event_lines([still], now=150) == [
+        "Going on, began 1 minute ago, between 00:01:00 and 00:01:30 UTC: hq-core couldn't be read: hq-core: no NETCONF "
+        "reply within 60 seconds."
+    ]
     # One table that fails on its own is that table's error, not the device's.
     alone = {"system": tables["system"][:1], "interfaces": tables["interfaces"][:1] + [snapshot("interfaces", 90, 150, "LLDP is off")]}
     assert unreachable("hq-core", alone, now=150) == []

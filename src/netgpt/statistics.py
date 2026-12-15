@@ -32,6 +32,7 @@ import itertools
 import logging
 import re
 import time
+from collections import deque
 from collections.abc import AsyncIterator, Callable, Collection, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -443,6 +444,9 @@ class Poller:
         }
         # Each device's error from its latest poll, while it keeps failing.
         self._errors: dict[str, str] = {}
+        # How long each recent poll took, as far back as a window is read poll by poll. A poll can take longer than
+        # the interval when a device is slow to answer, and the next begins when it ends.
+        self._took: deque[float] = deque(maxlen=MOST_POINTS)
         self._users = 0
         self._task: asyncio.Task[None] | None = None
 
@@ -454,6 +458,7 @@ class Poller:
         login takes seconds, and SR Linux has none. A login that hasn't answered
         within LOGINS_AWAITED doesn't hold the others back any longer.
         """
+        started = self._clock()
         logging_in = {device.name for device in self._inventory.devices}
         all_in = asyncio.Event()
         awaited = asyncio.get_running_loop().call_later(LOGINS_AWAITED, all_in.set)
@@ -517,6 +522,7 @@ class Poller:
             await asyncio.gather(*(one(device.name) for device in self._inventory.devices))
         finally:
             awaited.cancel()
+            self._took.append(self._clock() - started)
 
     async def read_tables(self, name: str, platform: Platform) -> dict[str, list[Any] | str]:
         """
@@ -579,8 +585,13 @@ class Poller:
 
     @property
     def longest(self) -> float:
-        """The longest time between two reads, in seconds, that NetGPT measures across: more is a gap."""
-        return LONGEST_GAP * self.interval
+        """
+        The longest time between two reads, in seconds, that NetGPT measures across: more
+        is a gap. That is LONGEST_GAP polls: intervals, or where a recent poll took longer
+        than the interval (a device slow to answer holds the next poll back), as long as
+        the slowest. A poller that wasn't running polled no slower, so its gap stays one.
+        """
+        return LONGEST_GAP * max(self.interval, max(self._took, default=0.0))
 
     @property
     def reach(self) -> float:

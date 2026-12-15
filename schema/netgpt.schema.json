@@ -144,7 +144,21 @@
               "type": "null"
             }
           ],
-          "default": null
+          "default": null,
+          "description": "The last error that ended the session, sent or received. A device keeps it after the session comes back, so an established session's last error is from before it came up."
+        },
+        "last_error_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When the last error was sent or received, on UTC's clock, where the platform says (Junos doesn't)."
         },
         "flags": {
           "description": "The device's own notes on the session, as it spells them.",
@@ -194,6 +208,18 @@
           ],
           "default": null,
           "description": "How many of the received prefixes are the best route, and in use."
+        },
+        "sent_prefixes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How many prefixes it sends the peer: what the device announces to it."
         }
       },
       "required": [
@@ -208,11 +234,13 @@
         "description",
         "state",
         "last_error",
+        "last_error_at",
         "flags",
         "families",
         "flaps",
         "received_prefixes",
-        "active_prefixes"
+        "active_prefixes",
+        "sent_prefixes"
       ],
       "title": "BgpSession",
       "type": "object"

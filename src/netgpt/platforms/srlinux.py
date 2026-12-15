@@ -177,6 +177,7 @@ def bgp_session(device: str, instance: str, neighbor: dict[str, Any]) -> BgpSess
     # The families configured on the session; each counts the routes it received and uses.
     families = [family for family in as_list(neighbor.get("afi-safi")) if family.get("admin-state") == "enable"]
     transitions = int_or_none(neighbor.get("established-transitions"))
+    error, error_at = last_notification(neighbor)
     return BgpSession(
         device=device,
         network_instance=instance,
@@ -188,20 +189,23 @@ def bgp_session(device: str, instance: str, neighbor: dict[str, Any]) -> BgpSess
         group=neighbor.get("peer-group"),
         description=neighbor.get("description"),
         state=BGP_STATES.get(state, state),
-        last_error=last_notification(neighbor),
+        last_error=error,
+        last_error_at=error_at,
         flags=["admin-state disable"] if neighbor.get("admin-state") == "disable" else [],
         families=[str(family["afi-safi-name"]).split(":")[-1] for family in families],
         # Each time it became established but this one, it went down again.
         flaps=None if transitions is None else max(0, transitions - (1 if established else 0)),
         received_prefixes=sum(int_or_none(family.get("received-routes")) or 0 for family in families) if families else None,
         active_prefixes=sum(int_or_none(family.get("active-routes")) or 0 for family in families) if families else None,
+        sent_prefixes=sum(int_or_none(family.get("sent-routes")) or 0 for family in families) if families else None,
     )
 
 
-def last_notification(neighbor: dict[str, Any]) -> str | None:
+def last_notification(neighbor: dict[str, Any]) -> tuple[str | None, datetime | None]:
     """
-    The last notification on a session, sent or received: which side ended it, and why. A router sends one when it
-    finds something wrong in what the peer sent, such as an AS other than the one configured for it.
+    The last notification on a session, sent or received: which side ended it, and why, and when. A router sends one
+    when it finds something wrong in what the peer sent, such as an AS other than the one configured for it. SR Linux
+    keeps it after the session comes back up.
     """
     found = []
     for messages, way in (("sent-messages", "sent to the peer"), ("received-messages", "from the peer")):
@@ -209,7 +213,10 @@ def last_notification(neighbor: dict[str, Any]) -> str | None:
         if counts.get("last-notification-error-code"):
             code, subcode = counts["last-notification-error-code"], counts.get("last-notification-error-subcode")
             found.append((str(counts.get("last-notification-time", "")), f"{code}{f' ({subcode})' if subcode else ''}, {way}"))
-    return max(found)[1] if found else None
+    if not found:
+        return None, None
+    when, error = max(found)
+    return error, moment(when)
 
 
 def int_or_none(value: Any) -> int | None:
