@@ -52,6 +52,7 @@ python lab/game.py --lab wan --no-events ...      # without what is going on in 
 python lab/game.py --lab wan --anywhere --seed 1 ...   # the same breaks, in the same places, as any game with seed 1
 python lab/game.py --lab enterprise ...           # BGP, VLAN, and loss faults in the enterprise lab (SR Linux devices only)
 python lab/game.py --judge J --judge-ollama URL ...   # the judge on an Ollama of its own (another GPU), not the player's
+python lab/game.py --until 03:45 ...              # ask no model anything after 3:45 (a server lent until then)
 python lab/evidence.py --lab enterprise            # break each fault, and check with no model that the tools tell what decides it
 ```
 

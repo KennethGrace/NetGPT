@@ -31,6 +31,7 @@ from the repository root with the lab deployed:
     python lab/game.py --scoreboard                                         # add --answers to read them
     python lab/game.py --rejudge --model ... --ollama ...                   # judge every round again
     python lab/game.py --judge M --judge-ollama URL --model ... --ollama ...  # the judge on a server of its own
+    python lab/game.py --until 03:45 --model ... --ollama ...              # ask no model anything after 3:45
 
 A judge model reads each answer beside what the gremlin broke, and decides whether
 the root cause the answer settles on is the right one: found, partly, or missed.
@@ -59,7 +60,7 @@ import statistics
 import subprocess
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -92,6 +93,12 @@ TRANSCRIPTS = Path("lab/.transcripts")
 # Seconds a fault whose evidence is in the counters runs before the question, so they have it: a window this long has a
 # margin of under 2% (a second's packets at each end, from devices that refresh their counters on their own).
 COUNTED = 120.0
+# Seconds a round is taken to need, with --until, before the game has played one: no round starts with less left.
+FIRST_ROUND = 15 * 60.0
+
+
+class TimeUp(Exception):
+    """The time --until names came while a round was still asking a model."""
 
 JUDGE_PROMPT = """\
 Someone broke a lab network on purpose. What they broke, on {device}:
@@ -340,11 +347,14 @@ def keep_transcript(chat: Chat, when: datetime, lab: Lab, names: list[str]) -> s
     return name
 
 
-async def play_round(chat: Chat, inventory: Inventory, lab: Lab, faults: list[Fault], anywhere: bool) -> dict[str, Any]:
+async def play_round(
+    chat: Chat, inventory: Inventory, lab: Lab, faults: list[Fault], anywhere: bool, until: float | None = None
+) -> dict[str, Any]:
     """
     Break the faults, let the model investigate, and put the lab back. The round is
     judged afterwards. The gremlin's calls block, so they run in a thread, and the
-    round's poller goes on polling meanwhile.
+    round's poller goes on polling meanwhile. A model still answering at until (the
+    event loop's time) is stopped, and once the lab is back, TimeUp ends the game.
     """
     watcher = Watcher()
     names = [fault.name for fault in faults]
@@ -353,11 +363,16 @@ async def play_round(chat: Chat, inventory: Inventory, lab: Lab, faults: list[Fa
         await asyncio.sleep(COUNTED)
     started = time.monotonic()
     answer, error = None, None
+    limit = asyncio.timeout_at(until)
     try:
         chat.reset()
-        answer = await chat.ask(question(lab, faults), watcher)
+        async with limit:
+            answer = await chat.ask(question(lab, faults), watcher)
     except ChatError as failure:
         error = str(failure)
+    except TimeoutError:
+        if not limit.expired():
+            raise
     finally:
         seconds = time.monotonic() - started
         await asyncio.to_thread(gremlin.mend, inventory, lab, faults)
@@ -367,6 +382,8 @@ async def play_round(chat: Chat, inventory: Inventory, lab: Lab, faults: list[Fa
     wrong = await asyncio.to_thread(gremlin.settle, inventory, lab)
     if wrong:
         raise GremlinError(f"The lab didn't come back after repairing {' and '.join(names)}: {', '.join(wrong)}.")
+    if limit.expired():
+        raise TimeUp(f"Time was up {seconds:.0f} s into {' and '.join(names)}'s question, which wasn't answered.")
     return {
         "when": when.isoformat(timespec="seconds"),
         "lab": lab.name,
@@ -443,9 +460,17 @@ async def play(args: argparse.Namespace) -> None:
         httpx.AsyncClient(base_url=args.ollama, timeout=timeout) as http,
         httpx.AsyncClient(base_url=args.judge_ollama or args.ollama, timeout=timeout) as judging,
     ):
+        loop = asyncio.get_running_loop()
+        until = loop.time() + (args.until - datetime.now()).total_seconds() if args.until else None
         think = args.think if args.think is not None else await supports_thinking(http, args.model)
         keep_notes = args.keep_notes
+        # How long each round took, from its start to its verdict.
+        took: list[float] = []
         for number, faults in enumerate(placed, 1):
+            if until is not None and until - loop.time() < max(took, default=FIRST_ROUND):
+                print(f"\nStopped before round {number} of {len(breaks)}: it might not finish by {args.until:%H:%M}.")
+                return
+            began = loop.time()
             print(f"\nRound {number} of {len(breaks)}: {gremlin.complaint(faults)}", flush=True)
             # Each round polls from its start, so what a round's fault did to the counters isn't in the next round's.
             # It reads the tables from its start too, before the break, so with history the model can see what the
@@ -458,9 +483,16 @@ async def play(args: argparse.Namespace) -> None:
                 chat = Chat(client, http, args.model, {"num_ctx": args.context}, think=think,
                             max_rounds=args.max_rounds, keep_notes=keep_notes)
                 await chat.start()
-                record = await play_round(chat, inventory, lab, faults, anywhere)
+                record = await play_round(chat, inventory, lab, faults, anywhere, until)
             keep_notes = chat.keep_notes
-            await judge_round(judging, args.judge or args.model, record)
+            limit = asyncio.timeout_at(until)
+            try:
+                async with limit:
+                    await judge_round(judging, args.judge or args.model, record)
+            except TimeoutError:
+                if not limit.expired():
+                    raise
+                raise TimeUp(f"Time was up while judging {record['fault']}; its transcript is {record['transcript']}.")
             record.update(model=args.model, think=think, max_rounds=args.max_rounds, version=version,
                           poll_interval=args.poll_interval or None)
             if args.seed is not None:
@@ -475,6 +507,17 @@ async def play(args: argparse.Namespace) -> None:
             with SCOREBOARD.open("a") as log:
                 log.write(json.dumps(record) + "\n")
             show_round(record)
+            took.append(loop.time() - began)
+
+
+def until_time(text: str) -> datetime:
+    """--until's time on the local clock (HH:MM): today's, or tomorrow's once today's has passed."""
+    try:
+        clock = datetime.strptime(text, "%H:%M").time()
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} isn't a time of day such as 03:45.") from None
+    moment = datetime.combine(datetime.now().date(), clock)
+    return moment if moment > datetime.now() else moment + timedelta(days=1)
 
 
 def load_scoreboard() -> list[dict[str, Any]]:
@@ -619,6 +662,12 @@ def main() -> None:
         "as netgpt-chat). Rounds played with and without it are kept apart on the scoreboard.",
     )
     parser.add_argument("--timeout", type=float, default=900.0, help="Seconds to wait for Ollama (default: %(default)s).")
+    parser.add_argument(
+        "--until", type=until_time, metavar="HH:MM",
+        help="Ask the models nothing after this time (the next one on the local clock), for a server lent until then: "
+        "start no round with less time left than the longest round so far took (15 minutes before the first), and "
+        "stop a round still asking at that time, put the lab back, and end the game. A stopped round isn't kept.",
+    )
     parser.add_argument("--inventory", type=Path, help="The lab's inventory (default: the lab's own).")
     parser.add_argument("--scoreboard", action="store_true", help="Print the scoreboard instead of playing.")
     parser.add_argument("--answers", action="store_true", help="With --scoreboard, print every answer and its cause.")
@@ -631,6 +680,8 @@ def main() -> None:
         return
     try:
         asyncio.run(rejudge(args) if args.rejudge else play(args))
+    except TimeUp as stopped:
+        print(f"\nStopped at {args.until:%H:%M}. {stopped}")
     except (GremlinError, ChatError) as error:
         sys.exit(str(error))
 
