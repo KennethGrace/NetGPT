@@ -15,7 +15,9 @@ from netgpt.history import (
     Changes, HistoryGap, MomentError, Snapshot, ago, change_lines, changes_in, clock, describe_changes, differences, digest,
     moment, stable,
 )
-from netgpt.primitives import Interface, LldpNeighbor, NextHop, OspfInterface, OspfNeighbor, Route, SystemInfo
+from netgpt.primitives import (
+    BgpSession, Interface, LldpNeighbor, NextHop, OspfInterface, OspfNeighbor, Route, SystemInfo,
+)
 
 
 def route(prefix: str, protocol: str = "ospfv2", via: str | list[str] = "10.0.0.1", metric: int = 10) -> Route:
@@ -118,6 +120,25 @@ def test_a_change_before_the_window_isnt_told_and_the_table_it_left_is_where_the
     assert [(change.latest, [field.field for field in change.fields], change.says) for change in found] == [
         (120, ["state"], "hq-core's OSPF neighbor 10.0.0.2 on ethernet-1/1.0 changed: state from init to full"),
     ]
+
+
+def test_a_peer_as_that_changed_is_told_as_the_device_s_own_configuration() -> None:
+    def session(peer_as: int, state: str) -> BgpSession:
+        return BgpSession(
+            device="br2", network_instance="default", peer_address="100.64.1.4", peer_as=peer_as,
+            peer_router_id="100.64.1.0", state=state,
+        )
+
+    snapshots = [
+        snapshot("bgp_sessions", 0, 30, [session(64500, "Established")], device="br2"),
+        snapshot("bgp_sessions", 60, 60, [session(64501, "Active")], device="br2"),
+    ]
+    [change] = changes_in(snapshots, since=0, longest=90)[0]
+    # The peer AS is what br2 expects of the peer, so the change is br2's, not the carrier's.
+    assert change.says == (
+        "br2's BGP session with 100.64.1.4 changed: peer_as (configured on br2) from 64500 to 64501; "
+        "state from Established to Active"
+    )
 
 
 def test_a_device_that_couldn_t_be_read_is_a_gap_and_a_change_across_it_is_told_once() -> None:

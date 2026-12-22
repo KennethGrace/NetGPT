@@ -351,7 +351,13 @@ class BgpSession(BaseModel):
     device: str
     network_instance: str
     peer_address: str
-    peer_as: int | None = None
+    peer_as: int | None = Field(
+        None,
+        description=(
+            "The AS the device is configured to expect the peer in, not the AS the peer says it is in: a peer whose "
+            "OPEN names another AS is refused (Bad Peer As). So a change to it is a change to the device's configuration."
+        ),
+    )
     peer_router_id: str | None = Field(
         None,
         description=(

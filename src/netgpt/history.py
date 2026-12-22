@@ -349,7 +349,16 @@ def state_of(table: str, row: Row) -> str:
     return ""
 
 
-def outcome(table: str, kind: str, before: Row | None, after: Row | None, fields: Sequence[str], several: bool = False) -> str:
+# Fields a device reports as it is configured, where a reader could take them for what its peer says: a change in one
+# is a change to the device's own configuration, and its sentence says so. Told only "peer_as from 64500 to 64501",
+# models read br2's misconfigured peer AS as carrier-a announcing another AS, and blamed carrier-a.
+CONFIGURED = {("bgp_sessions", "peer_as")}
+
+
+def outcome(
+    table: str, kind: str, before: Row | None, after: Row | None, fields: Sequence[str], several: bool = False,
+    device: str | None = None,
+) -> str:
     """
     What happened to a row, as the rest of a sentence that names it: "is gone; it was
     full". Several rows that changed alike are told together: "are gone; each was ...".
@@ -360,7 +369,8 @@ def outcome(table: str, kind: str, before: Row | None, after: Row | None, fields
     if kind == "removed":
         return ("are gone" if several else "is gone") + (f"; {'each' if several else 'it'} was {state}" if state else "")
     said = "; ".join(
-        f"{field} from {value_text(field, (before or {}).get(field))} to {value_text(field, (after or {}).get(field))}"
+        f"{field}{f' (configured on {device})' if device and (table, field) in CONFIGURED else ''} "
+        f"from {value_text(field, (before or {}).get(field))} to {value_text(field, (after or {}).get(field))}"
         for field in fields
     )
     return f"changed: {said}"
@@ -369,7 +379,8 @@ def outcome(table: str, kind: str, before: Row | None, after: Row | None, fields
 def told(device: str, table: str, change: RowChange) -> str:
     """A change to one of a device's rows in a sentence."""
     row = change.after if change.after is not None else change.before or {}
-    return f"{device}'s {row_name(table, row)} {outcome(table, change.kind, change.before, change.after, change.fields)}"
+    happened = outcome(table, change.kind, change.before, change.after, change.fields, device=device)
+    return f"{device}'s {row_name(table, row)} {happened}"
 
 
 def network_order(prefix: str) -> tuple[int, int, int, str]:

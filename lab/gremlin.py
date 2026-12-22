@@ -1004,9 +1004,9 @@ ENTERPRISE_FAULTS = {
                     part="items",
                 ),
                 Evidence(
-                    "What changed: br2's peer AS for carrier-a, from 64500 to 64501",
+                    "What changed: br2's own configured peer AS for carrier-a, from 64500 to 64501",
                     "bgp_sessions",
-                    ("^.*br2's BGP session with 100.64.1.4 changed", "peer_as from 64500 to 64501"),
+                    ("^.*br2's BGP session with 100.64.1.4 changed", r"peer_as \(configured on br2\) from 64500 to 64501"),
                     part="changes",
                 ),
                 Evidence(

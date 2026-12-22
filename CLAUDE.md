@@ -371,7 +371,12 @@ The chat is tuned against small local models (gemma4 e4b on CPU, 26b on a GPU or
       - **At a 10-second interval, the Junos cores' minute-long polls made every reading a gap,** so no rate or loss was measured, and the lossy cable went unseen: `Poller.longest` counts polls as they run now.
       - **Then, at 30 seconds,** all 14 facts showed at the first look, none in the healthy lab's answers: 40 s after each BGP and VLAN break, and 150 s after the lossy cable's (the 2 minutes the game gives a counted fault, and a poll). A look's `bgp_sessions` took 6 to 19 s, reading every device live.
       - **Left:** a slow device holds every poll back, so on the enterprise lab every device's tables are read about once a minute, however short the interval.
-    - 4d: the game on the GPUs, the lab's own blips and all.
+    - 4d: the game, the lab's own blips and all. Played on Ollama's MLX runner, each model judging itself:
+      qwen3.8:27b-mlx (8255c28) 23 of 28; muse-glimmer-1.5 (c6438f5) 36 of 38, with 43 failed tool calls to qwen's 86.
+      - **A peer AS read as the peer's:** both of muse's misses were `peeras`. br2's change read "peer_as from 64500 to
+        64501", and it blamed carrier-a for announcing 64501. `peer_as` is what the device is configured to expect, so
+        the record and `bgp_sessions` say so now, and so does its change (`history.CONFIGURED`: "peer_as (configured on
+        br2) from 64500 to 64501").
 - **NMS track** (poll statistics and show them on the page, beside the agent):
   - Phase 1, polling: `InterfaceCounters` from the drivers, the `Poller` (every 30 seconds by default, an hour in memory), `interface_traffic` for the model, and steady traffic in the lab.
   - Phase 2, the page: charts in the conversation (`chart`, live, from the model), traffic and errors on the map's links, and a chart of the selected link or device.
