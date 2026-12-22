@@ -55,6 +55,7 @@ import shlex
 import subprocess
 import sys
 import time
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -93,6 +94,10 @@ class Evidence:
     says: tuple[str, ...]
     arguments: dict[str, Any] = field(default_factory=dict, hash=False)
     part: str | None = None
+
+    def found_in(self, records: Iterable[str]) -> str | None:
+        """The first record that every one of the patterns matches, or None."""
+        return next((record for record in records if all(re.search(pattern, record) for pattern in self.says)), None)
 
 
 @dataclass(frozen=True)

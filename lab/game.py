@@ -14,9 +14,11 @@ list_devices opens with what is going on in the network, from what the poller ke
 (a lost adjacency, a cable losing packets); --no-events plays without that, told what
 the model was told before there were events, and the scoreboard keeps those apart too. A
 fault only the counters show (a cable that loses packets) runs for COUNTED seconds
-before the question, so they have something to say, and it is made beneath the
-routers' network OS, which needs the docker group (see gremlin.in_container). Run it
-from the repository root with the lab deployed:
+before the question, so they have something to say, and then until what is going on
+tells of it, so whether the model can read of it there doesn't hang on how long the
+lab's polls take. It is made beneath the routers' network OS, which needs the docker
+group (see gremlin.in_container). Run it from the repository root with the lab
+deployed:
 
     python lab/game.py --model gemma4:26b-mlx --ollama http://HOST:11434    # each fault once, in random order
     python lab/game.py --model ... --faults loop blackhole --rounds 3
@@ -90,9 +92,14 @@ from netgpt.statistics import DEFAULT_INTERVAL, Poller
 
 SCOREBOARD = Path("lab/.scoreboard.jsonl")
 TRANSCRIPTS = Path("lab/.transcripts")
-# Seconds a fault whose evidence is in the counters runs before the question, so they have it: a window this long has a
-# margin of under 2% (a second's packets at each end, from devices that refresh their counters on their own).
+# Seconds a fault whose evidence is in the counters runs before the question at least, so they have it: a window this
+# long has a margin of under 2% (a second's packets at each end, from devices that refresh their counters on their own).
 COUNTED = 120.0
+# Seconds after the break that a counted fault's question waits at most for what is going on to tell of it. A cable's
+# loss is an event once two polls in a row measured it past its margin, about 3 minutes into the enterprise lab's
+# lossy cable, whose Junos cores hold each poll back. Asked at COUNTED alone, two models were played the same break:
+# one read of the loss in list_devices, and the other found nothing going on.
+SHOWN_WITHIN = 300.0
 # Seconds a round is taken to need, with --until, before the game has played one: no round starts with less left.
 FIRST_ROUND = 15 * 60.0
 
@@ -347,24 +354,59 @@ def keep_transcript(chat: Chat, when: datetime, lab: Lab, names: list[str]) -> s
     return name
 
 
+async def counted(engine: Engine, faults: list[Fault]) -> float | None:
+    """
+    Wait until what is going on tells of the faults only the counters show, and return
+    how many seconds after the break that was, or None if it hadn't by SHOWN_WITHIN:
+    COUNTED at least, then a poll at a time until each fact of theirs that list_devices'
+    events would tell (gremlin.Evidence) is in what is going on (Engine.going_on). A game
+    with --no-events waits for them too, so both games ask at the same moment of a break.
+    """
+    facts = [
+        fact for fault in faults if fault.polled for fact in fault.evidence
+        if fact.tool == "list_devices" and fact.part == "events"
+    ]
+    poller = engine.statistics
+    assert poller is not None, "A fault only the counters show is played only while the game polls."
+    broke = time.monotonic()
+    await asyncio.sleep(COUNTED)
+    while True:
+        going_on = await engine.going_on()
+        if all(fact.found_in(going_on) is not None for fact in facts):
+            return round(time.monotonic() - broke, 1)
+        left = broke + SHOWN_WITHIN - time.monotonic()
+        if left <= 0:
+            return None
+        await asyncio.sleep(min(poller.interval, left))
+
+
 async def play_round(
-    chat: Chat, inventory: Inventory, lab: Lab, faults: list[Fault], anywhere: bool, until: float | None = None
+    chat: Chat, engine: Engine, inventory: Inventory, lab: Lab, faults: list[Fault], anywhere: bool,
+    until: float | None = None,
 ) -> dict[str, Any]:
     """
     Break the faults, let the model investigate, and put the lab back. The round is
     judged afterwards. The gremlin's calls block, so they run in a thread, and the
-    round's poller goes on polling meanwhile. A model still answering at until (the
-    event loop's time) is stopped, and once the lab is back, TimeUp ends the game.
+    round's poller goes on polling meanwhile. A fault only the counters show is asked
+    about once they tell of it (counted). A model still answering at until (the event
+    loop's time) is stopped, and once the lab is back, TimeUp ends the game.
     """
     watcher = Watcher()
     names = [fault.name for fault in faults]
+    polled = any(fault.polled for fault in faults)
     await asyncio.to_thread(gremlin.inflict, inventory, lab, faults)
-    if any(fault.polled for fault in faults):
-        await asyncio.sleep(COUNTED)
-    started = time.monotonic()
+    shown = None
     answer, error = None, None
     limit = asyncio.timeout_at(until)
+    started = time.monotonic()
     try:
+        if polled:
+            shown = await counted(engine, faults)
+            if shown is None:
+                print(f"  Nothing going on told of it {SHOWN_WITHIN:.0f} s after the break: asking all the same.", flush=True)
+            else:
+                print(f"  What is going on told of it {shown:.0f} s after the break.", flush=True)
+            started = time.monotonic()
         chat.reset()
         async with limit:
             answer = await chat.ask(question(lab, faults), watcher)
@@ -395,6 +437,10 @@ async def play_round(
         "anywhere": anywhere,
         "rubric": rubric(faults, answer),
         "seconds": round(seconds, 1),
+        # With a fault only the counters show: how many seconds after the break what is going on told of it, when the
+        # question was asked, or null if it hadn't by SHOWN_WITHIN. Rounds before the game waited for it have no field:
+        # they were asked COUNTED seconds after the break, whatever was going on.
+        **({"shown": shown} if polled else {}),
         "replies": sum(message["role"] == "assistant" for message in chat.messages) if answer is not None else None,
         # Whether the answer came from the reply with no tools offered, after every other reply called tools.
         "last_word": answer is not None and any(message["content"] == OUT_OF_TOOLS for message in chat.messages),
@@ -476,14 +522,13 @@ async def play(args: argparse.Namespace) -> None:
             # It reads the tables from its start too, before the break, so with history the model can see what the
             # break changed.
             poller = Poller(inventory, interval=args.poll_interval, history=args.history) if args.poll_interval else None
-            server = build_server(
-                Engine(inventory, statistics=poller), max_answer=answer_limit(args.context), events=args.events
-            )
+            engine = Engine(inventory, statistics=poller)
+            server = build_server(engine, max_answer=answer_limit(args.context), events=args.events)
             async with Client(server) as client:
                 chat = Chat(client, http, args.model, {"num_ctx": args.context}, think=think,
                             max_rounds=args.max_rounds, keep_notes=keep_notes)
                 await chat.start()
-                record = await play_round(chat, inventory, lab, faults, anywhere, until)
+                record = await play_round(chat, engine, inventory, lab, faults, anywhere, until)
             keep_notes = chat.keep_notes
             limit = asyncio.timeout_at(until)
             try:

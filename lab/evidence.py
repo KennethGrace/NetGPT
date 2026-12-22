@@ -26,7 +26,6 @@ import asyncio
 import itertools
 import json
 import logging
-import re
 import sys
 import time
 from dataclasses import dataclass
@@ -87,10 +86,7 @@ def records(text: str, part: str | None) -> list[str]:
 
 def says(evidence: Evidence, text: str) -> str | None:
     """The first record of an answer that every one of the fact's patterns matches, or None."""
-    for record in records(text, evidence.part):
-        if all(re.search(pattern, record) for pattern in evidence.says):
-            return record
-    return None
+    return evidence.found_in(records(text, evidence.part))
 
 
 @dataclass
