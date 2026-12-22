@@ -89,7 +89,9 @@ async def test_every_record_a_tool_answers_with_is_in_the_contract(inventory: In
     for tool in tools:
         output = tool.output_schema or {}
         # A collection or table, the devices' list, or a list MCP wraps, is a shape of the records it holds, which are its $defs.
-        wrapper = re.fullmatch(r"(Collection|TableAnswer)\[\w+\]|DevicesAnswer|\w+Output", output.get("title", ""))
+        # MCP wraps an answer that isn't an object as {"result": ...}, titled toolOutput before mcp 2.4 and untitled since.
+        wrapped = set(output.get("properties", {})) == {"result"}
+        wrapper = wrapped or re.fullmatch(r"(Collection|TableAnswer)\[\w+\]|DevicesAnswer", output.get("title", ""))
         named = set(output.get("$defs", {})) | (set() if wrapper else {output.get("title")})
         assert named <= defs, f"{tool.name} answers with {sorted(named - defs)}, which the contract doesn't name"
 
